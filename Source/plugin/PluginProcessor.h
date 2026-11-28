@@ -35,7 +35,7 @@ public:
     void getStateInformation(juce::MemoryBlock& destData) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
 
-    // The single parameter tree. The editor attaches to it; it never calls processor methods.
+    // The single parameter tree. The editor attaches to it; the only processor methods it calls are the Latch All helpers.
     juce::AudioProcessorValueTreeState& getValueTreeState() noexcept { return apvts_; }
 
     // Latch All: true when every voice's latch parameter is on. Message thread (or any thread: it only
