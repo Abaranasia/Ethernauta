@@ -8,9 +8,12 @@
 #include "PluginProcessor.h"
 #include "VoicePanel.h"
 
-class EthernautaEditor : public juce::AudioProcessorEditor {
+class EthernautaEditor : public juce::AudioProcessorEditor,
+                         private juce::AudioProcessorValueTreeState::Listener,
+                         private juce::AsyncUpdater {
 public:
     explicit EthernautaEditor(EthernautaAudioProcessor&);
+    ~EthernautaEditor() override;
 
     void paint(juce::Graphics&) override;
     void resized() override;
@@ -21,10 +24,21 @@ private:
     static constexpr int kPanelHeight = 500;
     static constexpr int kTopBarHeight = 40;
     static constexpr int kChoirBarHeight = 34; // second row: one chord selector per choir
+    static constexpr int kMasterBarHeight = 34; // third row: Latch All button and master volume
     static constexpr int kMargin = 10;
 
     using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
     using ComboAttachment = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
+
+    // Parameter listener: any of the six latch parameters moved (UI, automation or a state load), on
+    // whatever thread. On the message thread the button is refreshed at once; from any other thread the
+    // refresh is deferred to the message thread (AsyncUpdater, which is safe to trigger from anywhere).
+    void parameterChanged(const juce::String& parameterID, float newValue) override;
+    void handleAsyncUpdate() override { refreshLatchAllButton(); }
+    // Reads the latch parameters: "Unlatch All" when every voice is latched, "Latch All" otherwise.
+    void refreshLatchAllButton();
+
+    EthernautaAudioProcessor& processor_;
 
     juce::Label rootLabel_;
     juce::Slider root_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
@@ -38,11 +52,17 @@ private:
     juce::Label choirDriftLabel_;
     juce::Slider choirDrift_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
 
+    // Latch All toggles every voice's latch at once; the master slider is the global output level in dB.
+    juce::TextButton latchAll_{"Latch All"};
+    juce::Label masterLabel_;
+    juce::Slider master_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
+
     std::array<std::unique_ptr<VoicePanel>, kNumPanels> panels_;
     std::unique_ptr<SliderAttachment> rootAttachment_; // after the slider it points at
     std::unique_ptr<SliderAttachment> snapHysteresisAttachment_;
     std::array<std::unique_ptr<ComboAttachment>, ethernauta::plugin::kNumChoirs> choirChordAttachments_;
     std::unique_ptr<SliderAttachment> choirDriftAttachment_;
+    std::unique_ptr<SliderAttachment> masterAttachment_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(EthernautaEditor)
 };

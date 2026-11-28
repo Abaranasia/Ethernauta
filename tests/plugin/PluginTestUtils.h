@@ -55,6 +55,12 @@ inline std::vector<std::string> expectedDriftIds()
     return {"choir_drift"};
 }
 
+// Parameter added with the master volume (state schema 6): appended after the choir drift.
+inline std::vector<std::string> expectedMasterIds()
+{
+    return {"master_gain"};
+}
+
 inline std::vector<std::string> allExpectedIds(int numVoices)
 {
     auto ids = expectedIds(numVoices);
@@ -66,6 +72,8 @@ inline std::vector<std::string> allExpectedIds(int numVoices)
     ids.insert(ids.end(), choir.begin(), choir.end());
     const auto drift = expectedDriftIds();
     ids.insert(ids.end(), drift.begin(), drift.end());
+    const auto master = expectedMasterIds();
+    ids.insert(ids.end(), master.begin(), master.end());
     return ids;
 }
 

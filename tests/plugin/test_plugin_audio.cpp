@@ -539,3 +539,154 @@ TEST_CASE("Leaving Choir mode switches the drift off for that voice", "[plugin][
     // 1e-7 relative is 1.7e-4 cents: a residual drift of 0.001 cent (5.8e-7) would fail.
     CHECK(estimateFrequencyHz(out.left, sr) == Catch::Approx(midiNoteToHz(45.0)).epsilon(1e-7));
 }
+
+namespace {
+// Six saturating voices (saw / square, maximum gain, aligned phases): loud enough that the tanh master
+// stage visibly compresses, which tells "volume after tanh" from "volume before tanh".
+void configureLoud(EthernautaAudioProcessor& p)
+{
+    for (int v = 0; v < ep::kNumVoices; ++v) {
+        setPlain(p, voiceId(v, "wave"), v % 2 == 0 ? 1.0f : 2.0f);
+        setPlain(p, voiceId(v, "gain"), 6.0f);
+        setPlain(p, voiceId(v, "pitch"), 45.0f);
+    }
+    p.setAllVoicesLatched(true);
+}
+} // namespace
+
+TEST_CASE("Master gain scales the final output, after the tanh stage", "[plugin][audio][master]")
+{
+    EthernautaAudioProcessor ref;
+    configureLoud(ref);
+    prepare(ref, 48000.0, 512);
+    const auto refOut = render(ref, 24000, 512);
+    REQUIRE(peak(refOut.left) > 0.9f); // saturated: tanh is doing real work
+
+    EthernautaAudioProcessor p;
+    configureLoud(p);
+    setPlain(p, "master_gain", -6.0f);
+    prepare(p, 48000.0, 512);
+    const auto out = render(p, 24000, 512);
+    const double g = std::pow(10.0, -6.0 / 20.0); // 0.50119, independent of the implementation
+    REQUIRE(refOut.left.size() == out.left.size());
+    for (std::size_t i = 0; i < out.left.size(); ++i) {
+        INFO("sample " << i);
+        REQUIRE(static_cast<double>(out.left[i]) == Catch::Approx(static_cast<double>(refOut.left[i]) * g).margin(2e-6));
+    }
+    CHECK(bitEqual(out.left, out.right)); // every output channel gets the same gain
+    CHECK(peak(out.left) <= 1.0f);
+}
+
+TEST_CASE("Master gain at its default leaves the output bit-identical to an explicit 0 dB", "[plugin][audio][master]")
+{
+    EthernautaAudioProcessor a;
+    configureLoud(a);
+    prepare(a, 48000.0, 512);
+    const auto outA = render(a, 12000, 512);
+
+    EthernautaAudioProcessor b;
+    configureLoud(b);
+    setPlain(b, "master_gain", -20.0f);
+    setPlain(b, "master_gain", 0.0f);
+    prepare(b, 48000.0, 512);
+    const auto outB = render(b, 12000, 512);
+    REQUIRE(peak(outA.left) > 0.9f);
+    CHECK(bitEqual(outA.left, outB.left));
+
+    // Silence stays exactly silent through the volume stage.
+    EthernautaAudioProcessor silent;
+    prepare(silent, 48000.0, 512);
+    CHECK(peak(render(silent, 4096, 512).left) == 0.0f);
+}
+
+TEST_CASE("Master gain at minimum mutes exactly, on both mono and stereo outputs", "[plugin][audio][master]")
+{
+    {
+        // Not vacuous: the same setup without the mute is loud.
+        EthernautaAudioProcessor loud;
+        configureLoud(loud);
+        prepare(loud, 48000.0, 512);
+        REQUIRE(peak(render(loud, 8000, 512).left) > 0.5f);
+    }
+    EthernautaAudioProcessor p;
+    configureLoud(p);
+    setPlain(p, "master_gain", -60.0f);
+    prepare(p, 48000.0, 512);
+    const auto out = render(p, 8000, 512);
+    CHECK(peak(out.left) == 0.0f);
+    CHECK(peak(out.right) == 0.0f);
+
+    EthernautaAudioProcessor mono;
+    configureLoud(mono);
+    setPlain(mono, "master_gain", -60.0f);
+    prepare(mono, 48000.0, 512);
+    juce::AudioBuffer<float> buffer(1, 512);
+    juce::MidiBuffer midi;
+    for (int i = 0; i < 4; ++i) {
+        buffer.setSize(1, 512, false, false, true);
+        mono.processBlock(buffer, midi);
+        CHECK(buffer.getMagnitude(0, 512) == 0.0f);
+    }
+}
+
+TEST_CASE("Changing the master gain while playing ramps instead of jumping", "[plugin][audio][master][smoothing]")
+{
+    EthernautaAudioProcessor p;
+    configureLoud(p);
+    prepare(p, 48000.0, 512);
+    render(p, 12000, 512);
+    setPlain(p, "master_gain", -60.0f);
+    const auto out = render(p, 48000, 512);
+    // The first block after the change still carries signal (it is fading, not cut) ...
+    CHECK(peak(std::vector<float>(out.left.begin(), out.left.begin() + 64)) > 0.1f);
+    // ... and the fade ends on exact silence.
+    CHECK(peak(out.left, 48000 - 4096) == 0.0f);
+}
+
+TEST_CASE("Output with a non-default master gain is identical for every block size",
+          "[plugin][audio][master][determinism]")
+{
+    const int total = 7 * 4096;
+    std::vector<Rendered> results;
+    for (const int block : kBlocks) {
+        EthernautaAudioProcessor p;
+        configureLoud(p);
+        setPlain(p, "master_gain", -20.0f);
+        prepare(p, 48000.0, block);
+        results.push_back(render(p, total, block));
+    }
+    REQUIRE(rms(results[0].left, 0) > 0.01);
+    for (std::size_t i = 1; i < results.size(); ++i) REQUIRE(bitEqual(results[i].left, results[0].left));
+}
+
+TEST_CASE("Latch All sounds every voice and unlatching releases to exact silence", "[plugin][audio][latchall]")
+{
+    EthernautaAudioProcessor p;
+    prepare(p, 48000.0, 512);
+    CHECK(peak(render(p, 4096, 512).left) == 0.0f); // nothing latched yet
+
+    p.setAllVoicesLatched(true);
+    const auto on = render(p, 48000, 512);
+    CHECK(rms(on.left, 24000) > 0.05);
+    CHECK(bitEqual(on.left, on.right));
+    CHECK(peak(on.left) <= 1.0f);
+
+    p.setAllVoicesLatched(false);
+    const auto off = render(p, 48000 * 2, 512);
+    CHECK(peak(off.left, 48000 * 3 / 2) == 0.0f);
+}
+
+TEST_CASE("Latch All renders the same signal as latching each voice by hand", "[plugin][audio][latchall]")
+{
+    EthernautaAudioProcessor a;
+    a.setAllVoicesLatched(true);
+    prepare(a, 48000.0, 512);
+    const auto outA = render(a, 12000, 512);
+
+    EthernautaAudioProcessor b;
+    for (int v = 0; v < ep::kNumVoices; ++v) latch(b, v);
+    prepare(b, 48000.0, 512);
+    const auto outB = render(b, 12000, 512);
+    REQUIRE(rms(outA.left, 6000) > 0.01);
+    CHECK(bitEqual(outA.left, outB.left));
+}

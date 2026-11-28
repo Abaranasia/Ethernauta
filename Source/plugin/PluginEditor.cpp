@@ -1,9 +1,10 @@
 #include "PluginEditor.h"
 
 EthernautaEditor::EthernautaEditor(EthernautaAudioProcessor& processor)
-    : juce::AudioProcessorEditor(processor)
+    : juce::AudioProcessorEditor(processor), processor_(processor)
 {
-    // The editor only talks to the parameter tree (attachments); it never touches processor state.
+    // Controls talk to the parameter tree through attachments. The one exception is Latch All, which
+    // calls the processor's message-thread helpers (they too only go through the parameter tree).
     rootLabel_.setText("Root note (all voices tune to this)", juce::dontSendNotification);
     rootLabel_.setFont(juce::FontOptions(14.0f));
     addAndMakeVisible(rootLabel_);
@@ -41,11 +42,57 @@ EthernautaEditor::EthernautaEditor(EthernautaAudioProcessor& processor)
     choirDriftAttachment_ = std::make_unique<SliderAttachment>(
         processor.getValueTreeState(), ethernauta::plugin::kChoirDriftParamId, choirDrift_);
 
+    latchAll_.onClick = [this] {
+        processor_.setAllVoicesLatched(!processor_.allVoicesLatched());
+        refreshLatchAllButton();
+    };
+    addAndMakeVisible(latchAll_);
+    // Keep the label in sync with the six latch parameters, however they change.
+    for (int i = 0; i < kNumPanels; ++i)
+        processor.getValueTreeState().addParameterListener(
+            ethernauta::plugin::parameterId(i, ethernauta::plugin::VoiceParam::Latch), this);
+    refreshLatchAllButton();
+
+    masterLabel_.setText("Master", juce::dontSendNotification);
+    masterLabel_.setFont(juce::FontOptions(14.0f));
+    addAndMakeVisible(masterLabel_);
+    master_.setTextBoxStyle(juce::Slider::TextBoxRight, false, 80, 24);
+    master_.setTextValueSuffix(" dB");
+    master_.setDoubleClickReturnValue(true, static_cast<double>(ethernauta::plugin::kMasterGainDefaultDb));
+    addAndMakeVisible(master_);
+    masterAttachment_ = std::make_unique<SliderAttachment>(
+        processor.getValueTreeState(), ethernauta::plugin::kMasterGainParamId, master_);
+
     for (int i = 0; i < kNumPanels; ++i) {
         panels_[static_cast<std::size_t>(i)] = std::make_unique<VoicePanel>(processor.getValueTreeState(), i);
         addAndMakeVisible(*panels_[static_cast<std::size_t>(i)]);
     }
-    setSize(kPanelWidth * kNumPanels + 2 * kMargin, kTopBarHeight + kChoirBarHeight + kPanelHeight + 2 * kMargin);
+    setSize(kPanelWidth * kNumPanels + 2 * kMargin,
+            kTopBarHeight + kChoirBarHeight + kMasterBarHeight + kPanelHeight + 2 * kMargin);
+}
+
+EthernautaEditor::~EthernautaEditor()
+{
+    // Stop the notifications first: after this nothing can call back into the half-destroyed editor.
+    for (int i = 0; i < kNumPanels; ++i)
+        processor_.getValueTreeState().removeParameterListener(
+            ethernauta::plugin::parameterId(i, ethernauta::plugin::VoiceParam::Latch), this);
+    cancelPendingUpdate();
+}
+
+void EthernautaEditor::parameterChanged(const juce::String&, float)
+{
+    if (juce::MessageManager::getInstance()->isThisTheMessageThread())
+        refreshLatchAllButton();
+    else
+        triggerAsyncUpdate(); // may be the audio thread or a host thread: only post, never touch the UI here
+}
+
+void EthernautaEditor::refreshLatchAllButton()
+{
+    const bool all = processor_.allVoicesLatched();
+    latchAll_.setButtonText(all ? "Unlatch All" : "Latch All");
+    latchAll_.setToggleState(all, juce::dontSendNotification);
 }
 
 void EthernautaEditor::paint(juce::Graphics& g)
@@ -70,6 +117,12 @@ void EthernautaEditor::resized()
     // Drift fills the rest of the second row: 960 - 2 * 250 = 460 px left, which is plenty.
     choirDriftLabel_.setBounds(choirBar.removeFromLeft(50));
     choirDrift_.setBounds(choirBar.removeFromLeft(280));
+    // Third row: Latch All, then the master volume.
+    auto masterBar = area.removeFromTop(kMasterBarHeight);
+    latchAll_.setBounds(masterBar.removeFromLeft(140).reduced(0, 4));
+    masterBar.removeFromLeft(20);
+    masterLabel_.setBounds(masterBar.removeFromLeft(70));
+    master_.setBounds(masterBar.removeFromLeft(360));
     for (int i = 0; i < kNumPanels; ++i)
         panels_[static_cast<std::size_t>(i)]->setBounds(area.removeFromLeft(kPanelWidth));
 }

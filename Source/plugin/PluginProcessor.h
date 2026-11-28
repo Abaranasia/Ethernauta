@@ -38,6 +38,13 @@ public:
     // The single parameter tree. The editor attaches to it; it never calls processor methods.
     juce::AudioProcessorValueTreeState& getValueTreeState() noexcept { return apvts_; }
 
+    // Latch All: true when every voice's latch parameter is on. Message thread (or any thread: it only
+    // reads the atomics).
+    bool allVoicesLatched() const noexcept;
+    // Sets all six latch parameters through the parameter tree as one host-visible gesture each, so
+    // hosts see (and can record) the change. Message thread only: never call this from the audio thread.
+    void setAllVoicesLatched(bool latched);
+
 private:
     struct VoiceParamPointers {
         std::atomic<float>* wave = nullptr;
@@ -58,6 +65,8 @@ private:
     void resetChoirParametersToDefaults();
     // And for the choir drift depth, unknown to presets saved before schema 5.
     void resetDriftParametersToDefaults();
+    // And for the master volume, unknown to presets saved before schema 6.
+    void resetMasterParameterToDefault();
 
     juce::AudioProcessorValueTreeState apvts_;
     std::array<VoiceParamPointers, ethernauta::plugin::kNumVoices> params_{};
@@ -66,7 +75,9 @@ private:
     std::atomic<float>* snapHysteresis_ = nullptr;
     std::array<std::atomic<float>*, ethernauta::plugin::kNumChoirs> choirChord_{};
     std::atomic<float>* choirDrift_ = nullptr;
+    std::atomic<float>* masterGain_ = nullptr;
     ethernauta::TuningEngine tuner_;
+    ethernauta::MasterVolume master_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(EthernautaAudioProcessor)
 };
