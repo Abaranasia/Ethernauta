@@ -142,6 +142,16 @@ void addDriftParameters(juce::AudioProcessorValueTreeState::ParameterLayout& lay
             [](float v, int) { return juce::String(v, 1); })));
 }
 
+void addMasterParameters(juce::AudioProcessorValueTreeState::ParameterLayout& layout)
+{
+    layout.add(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID{kMasterGainParamId, kMasterParameterVersion}, "Master",
+        juce::NormalisableRange<float>(kMasterMinDb, kMasterMaxDb, 0.1f), kMasterGainDefaultDb,
+        juce::AudioParameterFloatAttributes().withLabel("dB").withStringFromValueFunction([](float v, int) {
+            return v <= kMasterMinDb ? juce::String("-inf") : juce::String(v, 1);
+        })));
+}
+
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
 {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
@@ -154,6 +164,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     addSnapParameters(layout);
     addChoirParameters(layout);
     addDriftParameters(layout);
+    addMasterParameters(layout);
     return layout;
 }
 

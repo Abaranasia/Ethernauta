@@ -45,6 +45,8 @@ TEST_CASE("Parameter order is append-only so index-based host automation survive
     expected.push_back("choir2_chord");
     // Then the choir drift depth (appended after the choir chords).
     expected.push_back("choir_drift");
+    // Then the master volume (appended after the choir drift, index 53 zero-based).
+    expected.push_back("master_gain");
     REQUIRE(expected.size() == static_cast<std::size_t>(ep::kTotalParams));
 
     for (int i = 0; i < params.size(); ++i) {
@@ -87,6 +89,7 @@ TEST_CASE("Every voice has its stable parameter IDs", "[plugin][params]")
     CHECK(std::string(ep::kChoir1ChordParamId) == "choir1_chord");
     CHECK(std::string(ep::kChoir2ChordParamId) == "choir2_chord");
     CHECK(std::string(ep::kChoirDriftParamId) == "choir_drift");
+    CHECK(std::string(ep::kMasterGainParamId) == "master_gain");
 }
 
 TEST_CASE("Tuning parameters expose the documented ranges and defaults", "[plugin][params][tuning]")
@@ -152,8 +155,8 @@ TEST_CASE("Existing parameters keep their IDs at their original indices", "[plug
 TEST_CASE("Snap parameters expose the documented ranges and defaults", "[plugin][params][snap]")
 {
     EthernautaAudioProcessor proc;
-    CHECK(ep::kTotalParams == 53); // 50 before the choir chords, 52 before the choir drift
-    CHECK(proc.getParameters().size() == 53);
+    CHECK(ep::kTotalParams == 54); // 50 before the choir chords, 52 before the choir drift, 53 before the master
+    CHECK(proc.getParameters().size() == 54);
 
     for (int v = 0; v < ep::kNumVoices; ++v) {
         INFO("voice " << v + 1);
@@ -203,6 +206,75 @@ TEST_CASE("Choir drift parameter exposes the documented range and default", "[pl
     CHECK(drift.getText(drift.convertTo0to1(2.5f), 32) == "2.5");
     CHECK(ep::kChoirDriftMaxCents == 6.0f);
     CHECK(ep::kChoirDriftDefaultCents == 0.0f);
+}
+
+TEST_CASE("Master gain parameter exposes the documented range and default", "[plugin][params][master]")
+{
+    EthernautaAudioProcessor proc;
+    const auto& master = param(proc, "master_gain");
+    CHECK(master.getNormalisableRange().start == -60.0f);
+    CHECK(master.getNormalisableRange().end == 0.0f); // no boost: the volume sits after the tanh stage
+    CHECK(master.getNormalisableRange().interval == Catch::Approx(0.1f));
+    CHECK(master.convertFrom0to1(master.getDefaultValue()) == 0.0f); // unity by default
+    CHECK(raw(proc, "master_gain") == 0.0f);
+    CHECK(master.getLabel() == "dB");
+    CHECK(master.getText(master.convertTo0to1(-6.0f), 32) == "-6.0");
+    CHECK(master.getText(master.convertTo0to1(-60.0f), 32) == "-inf"); // muted, like the voice gain
+    // The last parameter: its index is the one after the choir drift.
+    CHECK(proc.getParameters().size() == 54);
+    const auto* last = dynamic_cast<juce::HostedAudioProcessorParameter*>(proc.getParameters()[53]);
+    REQUIRE(last != nullptr);
+    CHECK(last->getParameterID().toStdString() == "master_gain");
+}
+
+TEST_CASE("Latch All logic sets and reads all six latch parameters", "[plugin][params][latchall]")
+{
+    EthernautaAudioProcessor proc;
+    CHECK_FALSE(proc.allVoicesLatched());
+
+    proc.setAllVoicesLatched(true);
+    CHECK(proc.allVoicesLatched());
+    for (int v = 0; v < ep::kNumVoices; ++v) CHECK(raw(proc, voiceId(v, "latch")) == 1.0f);
+
+    proc.setAllVoicesLatched(false);
+    CHECK_FALSE(proc.allVoicesLatched());
+    for (int v = 0; v < ep::kNumVoices; ++v) CHECK(raw(proc, voiceId(v, "latch")) == 0.0f);
+}
+
+TEST_CASE("allVoicesLatched is false while any single voice is off", "[plugin][params][latchall]")
+{
+    for (int off = 0; off < ep::kNumVoices; ++off) {
+        EthernautaAudioProcessor proc;
+        proc.setAllVoicesLatched(true);
+        setPlain(proc, voiceId(off, "latch"), 0.0f);
+        INFO("voice " << off + 1 << " off");
+        CHECK_FALSE(proc.allVoicesLatched());
+        setPlain(proc, voiceId(off, "latch"), 1.0f);
+        CHECK(proc.allVoicesLatched());
+    }
+    // One voice on, the rest off: not "all".
+    EthernautaAudioProcessor proc;
+    setPlain(proc, voiceId(2, "latch"), 1.0f);
+    CHECK_FALSE(proc.allVoicesLatched());
+}
+
+TEST_CASE("Latch All touches only the latch parameters and leaves voices independent afterwards",
+          "[plugin][params][latchall][independence]")
+{
+    EthernautaAudioProcessor proc;
+    setPlain(proc, voiceId(1, "gain"), -20.0f);
+    setPlain(proc, voiceId(4, "pitch"), 70.0f);
+    proc.setAllVoicesLatched(true);
+    CHECK(raw(proc, voiceId(1, "gain")) == Catch::Approx(-20.0f));
+    CHECK(raw(proc, voiceId(4, "pitch")) == Catch::Approx(70.0f));
+    CHECK(raw(proc, "master_gain") == 0.0f);
+
+    // Toggling one voice afterwards changes only that voice.
+    setPlain(proc, voiceId(3, "latch"), 0.0f);
+    for (int v = 0; v < ep::kNumVoices; ++v) CHECK(raw(proc, voiceId(v, "latch")) == (v == 3 ? 0.0f : 1.0f));
+    // Latching all again fills the gap (idempotent on the others).
+    proc.setAllVoicesLatched(true);
+    CHECK(proc.allVoicesLatched());
 }
 
 TEST_CASE("Voice 1 parameters keep their shipped ranges and defaults", "[plugin][params]")
@@ -312,4 +384,73 @@ TEST_CASE("Editor can be created at a fixed size", "[plugin][editor]")
         }
     }
     CHECK(driftSliders == 1);
+
+    // Third row: a master volume slider (-60..0 dB) and a Latch All button. Each is inside the editor and
+    // overlaps no other direct child (panels, selectors, sliders, labels, the other control).
+    auto checkClear = [&editor](juce::Component* c) {
+        CHECK(editor->getLocalBounds().contains(c->getBounds()));
+        CHECK(c->isVisible());
+        for (auto* other : editor->getChildren()) {
+            if (other == c) continue;
+            INFO("overlaps a sibling");
+            CHECK_FALSE(c->getBounds().intersects(other->getBounds()));
+        }
+    };
+    int masterSliders = 0;
+    int latchButtons = 0;
+    for (auto* child : editor->getChildren()) {
+        auto* slider = dynamic_cast<juce::Slider*>(child);
+        if (slider != nullptr && slider->getMinimum() == -60.0 && slider->getMaximum() == 0.0) {
+            ++masterSliders;
+            checkClear(slider);
+        }
+        auto* button = dynamic_cast<juce::TextButton*>(child);
+        if (button != nullptr) {
+            ++latchButtons;
+            checkClear(button);
+            CHECK(button->getButtonText() == "Latch All");
+        }
+    }
+    CHECK(masterSliders == 1);
+    CHECK(latchButtons == 1);
+}
+
+TEST_CASE("The Latch All button follows the latch parameters and drives them", "[plugin][editor][latchall]")
+{
+    EthernautaAudioProcessor proc;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    REQUIRE(editor != nullptr);
+    juce::TextButton* button = nullptr;
+    for (auto* child : editor->getChildren())
+        if (auto* b = dynamic_cast<juce::TextButton*>(child)) button = b;
+    REQUIRE(button != nullptr);
+    CHECK(button->getButtonText() == "Latch All");
+
+    // Clicking latches every voice and flips the label.
+    button->onClick();
+    CHECK(proc.allVoicesLatched());
+    CHECK(button->getButtonText() == "Unlatch All");
+
+    // One individual toggle off: not all latched any more, so the label reverts.
+    setPlain(proc, voiceId(4, "latch"), 0.0f);
+    CHECK(button->getButtonText() == "Latch All");
+    // Clicking now latches all (not unlatches).
+    button->onClick();
+    CHECK(proc.allVoicesLatched());
+    CHECK(button->getButtonText() == "Unlatch All");
+
+    // Clicking when all are latched unlatches all.
+    button->onClick();
+    CHECK_FALSE(proc.allVoicesLatched());
+    for (int v = 0; v < ep::kNumVoices; ++v) CHECK(raw(proc, voiceId(v, "latch")) == 0.0f);
+    CHECK(button->getButtonText() == "Latch All");
+
+    // Automation or a state load moving the parameters is reflected too.
+    proc.setAllVoicesLatched(true);
+    CHECK(button->getButtonText() == "Unlatch All");
+
+    // An editor opened while everything is already latched starts in the matching state.
+    std::unique_ptr<juce::AudioProcessorEditor> second(proc.createEditor());
+    for (auto* child : second->getChildren())
+        if (auto* b = dynamic_cast<juce::TextButton*>(child)) CHECK(b->getButtonText() == "Unlatch All");
 }

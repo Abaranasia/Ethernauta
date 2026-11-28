@@ -29,6 +29,7 @@ add_executable(ethernauta_tests
   test_latch_gate.cpp
   test_drone_voice.cpp
   test_master_stage.cpp
+  test_master_volume.cpp
   test_tuning.cpp
   test_tuning_voice.cpp
   test_snap.cpp

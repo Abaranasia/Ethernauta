@@ -33,6 +33,7 @@ EthernautaAudioProcessor::EthernautaAudioProcessor()
     for (int c = 0; c < ethernauta::plugin::kNumChoirs; ++c)
         choirChord_[static_cast<std::size_t>(c)] = apvts_.getRawParameterValue(ethernauta::plugin::kChoirChordParamIds[c]);
     choirDrift_ = apvts_.getRawParameterValue(ethernauta::plugin::kChoirDriftParamId);
+    masterGain_ = apvts_.getRawParameterValue(ethernauta::plugin::kMasterGainParamId);
     // Each voice drifts on its own LFO (rates and phases follow the voice index).
     for (std::size_t i = 0; i < voices_.size(); ++i) voices_[i].setDriftVoiceIndex(static_cast<int>(i));
     apvts_.state.setProperty(kSchemaVersionKey, ethernauta::plugin::kStateSchemaVersion, nullptr);
@@ -42,6 +43,10 @@ void EthernautaAudioProcessor::prepareToPlay(double sampleRate, int /*maximumExp
 {
     for (auto& v : voices_)
         v.prepare(sampleRate);
+    // Start at the current master level (no fade-in from the wrong gain).
+    master_.prepare(sampleRate);
+    master_.setGainDb(masterGain_->load(std::memory_order_relaxed));
+    master_.snap();
 }
 
 bool EthernautaAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
@@ -93,6 +98,10 @@ void EthernautaAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     }
     // Headroom safeguard for the additive mix of all voices (see MasterStage.h).
     ethernauta::applyMasterStage(left, numSamples);
+    // Master volume comes after the tanh stage (never boosts, so the output stays within [-1, 1]); it is
+    // applied once to channel 0, which is mirrored below, so every output channel gets the same gain.
+    master_.setGainDb(masterGain_->load(std::memory_order_relaxed));
+    master_.process(left, numSamples);
     for (int ch = 1; ch < numChannels; ++ch)
         buffer.copyFrom(ch, 0, buffer, 0, 0, numSamples);
 }
@@ -129,6 +138,8 @@ void EthernautaAudioProcessor::setStateInformation(const void* data, int sizeInB
     if (savedVersion < 4) resetChoirParametersToDefaults();
     // Schema 5 added choir drift: an older preset has none, so it stays off (depth 0), as it sounded.
     if (savedVersion < 5) resetDriftParametersToDefaults();
+    // Schema 6 added the master volume: an older preset has none, so it stays at 0 dB (unity), as it sounded.
+    if (savedVersion < 6) resetMasterParameterToDefault();
     apvts_.state.setProperty(kSchemaVersionKey, ethernauta::plugin::kStateSchemaVersion, nullptr);
 }
 
@@ -166,6 +177,34 @@ void EthernautaAudioProcessor::resetDriftParametersToDefaults()
 {
     if (auto* p = apvts_.getParameter(ethernauta::plugin::kChoirDriftParamId))
         p->setValueNotifyingHost(p->getDefaultValue());
+}
+
+void EthernautaAudioProcessor::resetMasterParameterToDefault()
+{
+    if (auto* p = apvts_.getParameter(ethernauta::plugin::kMasterGainParamId))
+        p->setValueNotifyingHost(p->getDefaultValue());
+}
+
+bool EthernautaAudioProcessor::allVoicesLatched() const noexcept
+{
+    for (const auto& p : params_)
+        if (p.latch->load(std::memory_order_relaxed) < 0.5f) return false;
+    return true;
+}
+
+void EthernautaAudioProcessor::setAllVoicesLatched(bool latched)
+{
+    using ethernauta::plugin::parameterId;
+    using ethernauta::plugin::VoiceParam;
+    for (int i = 0; i < ethernauta::plugin::kNumVoices; ++i) {
+        const bool isLatched = params_[static_cast<std::size_t>(i)].latch->load(std::memory_order_relaxed) >= 0.5f;
+        if (isLatched == latched) continue; // already there: no spurious automation event
+        if (auto* p = apvts_.getParameter(parameterId(i, VoiceParam::Latch))) {
+            p->beginChangeGesture();
+            p->setValueNotifyingHost(latched ? 1.0f : 0.0f);
+            p->endChangeGesture();
+        }
+    }
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

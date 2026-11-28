@@ -1,6 +1,7 @@
 #pragma once
 #include <ethernauta/Choir.h>
 #include <ethernauta/DriftLfo.h>
+#include <ethernauta/MasterVolume.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include <string>
@@ -27,7 +28,8 @@ inline constexpr float kGainParamMaxDb = 6.0f;
 // 3: snap controls (per-voice "snap" strength, global "snap_hysteresis").
 // 4: choir tuning (extra "Choir" tuning choice, global "choir1_chord" and "choir2_chord").
 // 5: choir member drift (global "choir_drift").
-inline constexpr int kStateSchemaVersion = 5;
+// 6: master volume (global "master_gain").
+inline constexpr int kStateSchemaVersion = 6;
 
 // Version hint attached to every parameter. Parameter IDs are stable strings and must never change
 // once shipped (hosts store automation against them).
@@ -37,19 +39,20 @@ inline constexpr int kTuningParameterVersion = 2;
 inline constexpr int kSnapParameterVersion = 3;
 inline constexpr int kChoirParameterVersion = 4;
 inline constexpr int kDriftParameterVersion = 5;
+inline constexpr int kMasterParameterVersion = 6;
 
 enum class VoiceParam { Wave, Latch, Gain, Pitch, Tuning, Degree, Octave, Snap };
 
 // Parameter counts. Host automation may address parameters by index, so the layout order is
 // append-only: [wave, latch, gain, pitch] for voices 1..N (the original layout), then
 // [tuning, degree, octave] for voices 1..N, then the global [root], then [snap] for voices 1..N and
-// the global [snap_hysteresis], then the globals [choir1_chord, choir2_chord], then [choir_drift]. New
-// parameters go at the end, never in between, and existing ones are never reordered.
+// the global [snap_hysteresis], then the globals [choir1_chord, choir2_chord], then [choir_drift], then
+// [master_gain]. New parameters go at the end, never in between, and existing ones are never reordered.
 inline constexpr int kNumBaseVoiceParams = 4;   // wave, latch, gain, pitch
 inline constexpr int kNumTuningVoiceParams = 3; // tuning, degree, octave
 inline constexpr int kNumSnapVoiceParams = 1;   // snap
 inline constexpr int kNumVoiceParams = kNumBaseVoiceParams + kNumTuningVoiceParams + kNumSnapVoiceParams;
-inline constexpr int kNumGlobalParams = 5;      // root, snap_hysteresis, choir1_chord, choir2_chord, choir_drift
+inline constexpr int kNumGlobalParams = 6;      // root, snap_hysteresis, choir1_chord, choir2_chord, choir_drift, master_gain
 inline constexpr int kTotalParams = kNumVoices * kNumVoiceParams + kNumGlobalParams;
 
 // Stable parameter ID for a zero-based voice index: "v1_wave", "v1_latch", "v1_gain", "v1_pitch",
@@ -81,6 +84,11 @@ inline constexpr const char* kChoirDriftParamId = "choir_drift";
 inline constexpr float kChoirDriftMaxCents = static_cast<float>(ethernauta::kMaxDriftCents);
 inline constexpr float kChoirDriftDefaultCents = 0.0f;
 
+// Master volume in dB (kMasterMinDb..kMasterMaxDb = -60..0, default 0 = unity). Applied after the tanh
+// master stage, so the output stays within [-1, 1] at every setting; at the minimum it is exactly muted.
+inline constexpr const char* kMasterGainParamId = "master_gain";
+inline constexpr float kMasterGainDefaultDb = 0.0f;
+
 // Display names of the chord choices, in ethernauta::ChoirChord order (shared by the parameter layout
 // and the editor's selectors).
 inline constexpr const char* kChoirChordNames[ethernauta::kNumChoirChords] = {"Major", "Minor", "Septimal Minor",
@@ -108,6 +116,9 @@ void addChoirParameters(juce::AudioProcessorValueTreeState::ParameterLayout& lay
 
 // Appends the choir drift depth (after the choir chords, so no earlier index moves).
 void addDriftParameters(juce::AudioProcessorValueTreeState::ParameterLayout& layout);
+
+// Appends the master volume (after the choir drift, so no earlier index moves).
+void addMasterParameters(juce::AudioProcessorValueTreeState::ParameterLayout& layout);
 
 // Appends the original four parameters of one voice (wave, latch, gain, pitch).
 void addVoiceBaseParameters(juce::AudioProcessorValueTreeState::ParameterLayout& layout, int voiceIndex);
