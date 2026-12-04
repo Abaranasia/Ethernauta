@@ -47,6 +47,8 @@ TEST_CASE("Parameter order is append-only so index-based host automation survive
     expected.push_back("choir_drift");
     // Then the master volume (appended after the choir drift, index 53 zero-based).
     expected.push_back("master_gain");
+    // Then the voice links (appended after the master volume, indices 54..59 zero-based).
+    for (int v = 0; v < ep::kNumVoices; ++v) expected.push_back(voiceId(v, "link"));
     REQUIRE(expected.size() == static_cast<std::size_t>(ep::kTotalParams));
 
     for (int i = 0; i < params.size(); ++i) {
@@ -155,8 +157,8 @@ TEST_CASE("Existing parameters keep their IDs at their original indices", "[plug
 TEST_CASE("Snap parameters expose the documented ranges and defaults", "[plugin][params][snap]")
 {
     EthernautaAudioProcessor proc;
-    CHECK(ep::kTotalParams == 54); // 50 before the choir chords, 52 before the choir drift, 53 before the master
-    CHECK(proc.getParameters().size() == 54);
+    CHECK(ep::kTotalParams == 60); // 50 before the choir chords, 52 before the choir drift, 53 before the master, 54 before the links
+    CHECK(proc.getParameters().size() == 60);
 
     for (int v = 0; v < ep::kNumVoices; ++v) {
         INFO("voice " << v + 1);
@@ -220,11 +222,31 @@ TEST_CASE("Master gain parameter exposes the documented range and default", "[pl
     CHECK(master.getLabel() == "dB");
     CHECK(master.getText(master.convertTo0to1(-6.0f), 32) == "-6.0");
     CHECK(master.getText(master.convertTo0to1(-60.0f), 32) == "-inf"); // muted, like the voice gain
-    // The last parameter: its index is the one after the choir drift.
-    CHECK(proc.getParameters().size() == 54);
+    // Its index is the one after the choir drift (the voice links follow it).
+    CHECK(proc.getParameters().size() == 60);
     const auto* last = dynamic_cast<juce::HostedAudioProcessorParameter*>(proc.getParameters()[53]);
     REQUIRE(last != nullptr);
     CHECK(last->getParameterID().toStdString() == "master_gain");
+}
+
+TEST_CASE("Voice link parameters expose the documented choices and defaults", "[plugin][params][link]")
+{
+    EthernautaAudioProcessor proc;
+    const char* const expectedNames[7] = {"None", "V1", "V2", "V3", "V4", "V5", "V6"};
+    for (int v = 0; v < ep::kNumVoices; ++v) {
+        const auto id = voiceId(v, "link");
+        INFO(id);
+        const auto& link = param(proc, id);
+        CHECK(link.getNumSteps() == 7);
+        CHECK(link.convertFrom0to1(link.getDefaultValue()) == 0.0f); // None
+        CHECK(raw(proc, id) == 0.0f);
+        for (int i = 0; i < 7; ++i)
+            CHECK(link.getText(link.convertTo0to1(static_cast<float>(i)), 32) == expectedNames[i]);
+        // Appended after the master volume: zero-based index 54 + v.
+        const auto* hosted = dynamic_cast<juce::HostedAudioProcessorParameter*>(proc.getParameters()[54 + v]);
+        REQUIRE(hosted != nullptr);
+        CHECK(hosted->getParameterID().toStdString() == id);
+    }
 }
 
 TEST_CASE("Latch All logic sets and reads all six latch parameters", "[plugin][params][latchall]")
@@ -475,4 +497,179 @@ TEST_CASE("Every voice panel offers all five tuning modes, including Choir", "[p
         CHECK(tuningCombos == 1);
     }
     CHECK(panels == ep::kNumVoices);
+}
+
+namespace {
+// The controls of one voice panel, found by their type and range (the panel keeps them private).
+struct PanelControls {
+    juce::ComboBox* waveform = nullptr;
+    juce::ComboBox* tuning = nullptr;
+    juce::ComboBox* degree = nullptr;
+    juce::ComboBox* link = nullptr;
+    juce::Slider* octave = nullptr;
+    juce::Slider* snap = nullptr;
+    juce::Slider* gain = nullptr;
+    juce::Slider* pitch = nullptr;
+    juce::ToggleButton* latch = nullptr;
+};
+
+PanelControls findControls(VoicePanel& panel)
+{
+    PanelControls c;
+    for (auto* child : panel.getChildren()) {
+        if (auto* combo = dynamic_cast<juce::ComboBox*>(child)) {
+            switch (combo->getNumItems()) {
+                case 4: c.waveform = combo; break;
+                case 5: c.tuning = combo; break;
+                case 7: c.link = combo; break;
+                default: c.degree = combo; break;
+            }
+        } else if (auto* slider = dynamic_cast<juce::Slider*>(child)) {
+            switch (slider->getSliderStyle()) {
+                case juce::Slider::LinearVertical: c.gain = slider; break;
+                case juce::Slider::RotaryHorizontalVerticalDrag: c.pitch = slider; break;
+                default: (slider->getMaximum() == 1.0 ? c.snap : c.octave) = slider; break;
+            }
+        } else if (auto* toggle = dynamic_cast<juce::ToggleButton*>(child)) {
+            c.latch = toggle;
+        }
+    }
+    return c;
+}
+
+VoicePanel* panelOf(juce::AudioProcessorEditor& editor, int voiceIndex)
+{
+    int seen = 0;
+    for (auto* child : editor.getChildren())
+        if (auto* panel = dynamic_cast<VoicePanel*>(child))
+            if (seen++ == voiceIndex) return panel;
+    return nullptr;
+}
+
+// Counts parameter notifications, to prove the editor never writes a follower's parameters.
+struct CountingListener : juce::AudioProcessorValueTreeState::Listener {
+    int count = 0;
+    void parameterChanged(const juce::String&, float) override { ++count; }
+};
+
+} // namespace
+
+TEST_CASE("Every voice panel has a link selector with None and V1..V6", "[plugin][editor][link]")
+{
+    EthernautaAudioProcessor proc;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    for (int v = 0; v < ep::kNumVoices; ++v) {
+        auto* panel = panelOf(*editor, v);
+        REQUIRE(panel != nullptr);
+        const auto c = findControls(*panel);
+        REQUIRE(c.link != nullptr);
+        CHECK(c.link->getItemText(0) == "None");
+        CHECK(c.link->getItemText(6) == "V6");
+        CHECK(c.link->getSelectedItemIndex() == 0);
+        // Unlinked: every control is enabled, as before.
+        for (auto* comp : std::initializer_list<juce::Component*>{c.waveform, c.tuning, c.degree, c.link, c.octave,
+                                                                   c.snap, c.gain, c.pitch, c.latch})
+            CHECK(comp->isEnabled());
+        // The panel's link selector stays inside the panel and clear of its siblings.
+        CHECK(panel->getLocalBounds().contains(c.link->getBounds()));
+        for (auto* other : panel->getChildren()) {
+            if (other == c.link) continue;
+            CHECK_FALSE(c.link->getBounds().intersects(other->getBounds()));
+        }
+    }
+}
+
+TEST_CASE("A linked voice's controls are locked and show the source's values without writing parameters",
+          "[plugin][editor][link]")
+{
+    EthernautaAudioProcessor proc;
+    setPlain(proc, voiceId(0, "wave"), 2.0f);
+    setPlain(proc, voiceId(0, "gain"), -6.0f);
+    setPlain(proc, voiceId(0, "pitch"), 64.0f);
+    setPlain(proc, voiceId(0, "tuning"), 2.0f);
+    setPlain(proc, voiceId(0, "degree"), 5.0f);
+    setPlain(proc, voiceId(0, "octave"), 2.0f);
+    setPlain(proc, voiceId(0, "snap"), 0.5f);
+    setPlain(proc, voiceId(1, "gain"), -20.0f);
+    setPlain(proc, voiceId(1, "pitch"), 50.0f);
+    setPlain(proc, voiceId(1, "latch"), 1.0f);
+
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    auto* panel = panelOf(*editor, 1);
+    REQUIRE(panel != nullptr);
+    const auto c = findControls(*panel);
+
+    std::vector<std::unique_ptr<CountingListener>> listeners;
+    for (const char* suffix : {"wave", "latch", "gain", "pitch", "tuning", "degree", "octave", "snap", "link"}) {
+        listeners.push_back(std::make_unique<CountingListener>());
+        proc.getValueTreeState().addParameterListener(voiceId(1, suffix), listeners.back().get());
+    }
+    auto totalNotifications = [&listeners] {
+        int n = 0;
+        for (auto& l : listeners) n += l->count;
+        return n;
+    };
+
+    setPlain(proc, voiceId(1, "link"), 1.0f); // voice 2 follows V1
+    CHECK(totalNotifications() == 1);         // only the link change itself
+    for (auto* comp : std::initializer_list<juce::Component*>{c.waveform, c.tuning, c.degree, c.octave, c.snap, c.gain,
+                                                               c.pitch})
+        CHECK_FALSE(comp->isEnabled());
+    CHECK(c.latch->isEnabled()); // latch stays per voice
+    CHECK(c.link->isEnabled());
+    CHECK(c.waveform->getSelectedItemIndex() == 2);
+    CHECK(c.tuning->getSelectedItemIndex() == 2);
+    CHECK(c.degree->getSelectedItemIndex() == 5);
+    CHECK(c.gain->getValue() == Catch::Approx(-6.0));
+    CHECK(c.pitch->getValue() == Catch::Approx(64.0));
+    CHECK(c.octave->getValue() == Catch::Approx(2.0));
+    CHECK(c.snap->getValue() == Catch::Approx(0.5));
+    // The follower's stored values are untouched.
+    CHECK(raw(proc, voiceId(1, "gain")) == Catch::Approx(-20.0f));
+    CHECK(raw(proc, voiceId(1, "pitch")) == Catch::Approx(50.0f));
+    CHECK(raw(proc, voiceId(1, "latch")) == 1.0f);
+
+    // The display follows later edits of the source.
+    setPlain(proc, voiceId(0, "gain"), -9.0f);
+    CHECK(c.gain->getValue() == Catch::Approx(-9.0));
+    CHECK(raw(proc, voiceId(1, "gain")) == Catch::Approx(-20.0f));
+    CHECK(totalNotifications() == 1);
+
+    // Unlinking unlocks the controls and shows the follower's own values again.
+    setPlain(proc, voiceId(1, "link"), 0.0f);
+    for (auto* comp : std::initializer_list<juce::Component*>{c.waveform, c.tuning, c.degree, c.octave, c.snap, c.gain,
+                                                               c.pitch})
+        CHECK(comp->isEnabled());
+    CHECK(c.gain->getValue() == Catch::Approx(-20.0));
+    CHECK(c.pitch->getValue() == Catch::Approx(50.0));
+    CHECK(c.waveform->getSelectedItemIndex() == 0);
+    CHECK(totalNotifications() == 2); // the link change back to None, nothing else
+}
+
+TEST_CASE("Self links and links to a linked voice leave the controls unlocked", "[plugin][editor][link]")
+{
+    EthernautaAudioProcessor proc;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    const auto c1 = findControls(*panelOf(*editor, 1));
+
+    setPlain(proc, voiceId(1, "link"), 2.0f); // voice 2 selects V2
+    CHECK(c1.gain->isEnabled());
+
+    setPlain(proc, voiceId(1, "link"), 3.0f); // voice 2 follows voice 3 ...
+    CHECK_FALSE(c1.gain->isEnabled());
+    setPlain(proc, voiceId(2, "link"), 1.0f); // ... which now follows voice 1: the chain is ignored
+    CHECK(c1.gain->isEnabled());
+    CHECK_FALSE(findControls(*panelOf(*editor, 2)).gain->isEnabled()); // voice 3 follows voice 1, a plain source
+}
+
+TEST_CASE("An editor opened on an already linked state starts locked", "[plugin][editor][link]")
+{
+    EthernautaAudioProcessor proc;
+    setPlain(proc, voiceId(0, "gain"), -3.0f);
+    setPlain(proc, voiceId(4, "link"), 1.0f);
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    const auto c = findControls(*panelOf(*editor, 4));
+    CHECK_FALSE(c.gain->isEnabled());
+    CHECK(c.gain->getValue() == Catch::Approx(-3.0));
+    CHECK(c.link->getSelectedItemIndex() == 1);
 }

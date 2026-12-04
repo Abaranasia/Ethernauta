@@ -21,6 +21,7 @@ std::string parameterId(int voiceIndex, VoiceParam which)
         case VoiceParam::Degree: suffix = "degree"; break;
         case VoiceParam::Octave: suffix = "octave"; break;
         case VoiceParam::Snap: suffix = "snap"; break;
+        case VoiceParam::Link: suffix = "link"; break;
     }
     return "v" + std::to_string(voiceIndex + 1) + "_" + suffix;
 }
@@ -152,6 +153,15 @@ void addMasterParameters(juce::AudioProcessorValueTreeState::ParameterLayout& la
         })));
 }
 
+void addLinkParameters(juce::AudioProcessorValueTreeState::ParameterLayout& layout)
+{
+    const juce::StringArray names = voiceLinkNames();
+    for (int voiceIndex = 0; voiceIndex < kNumVoices; ++voiceIndex)
+        layout.add(std::make_unique<juce::AudioParameterChoice>(
+            juce::ParameterID{parameterId(voiceIndex, VoiceParam::Link), kLinkParameterVersion},
+            "Voice " + juce::String(voiceIndex + 1) + " Link", names, 0));
+}
+
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
 {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
@@ -165,6 +175,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     addChoirParameters(layout);
     addDriftParameters(layout);
     addMasterParameters(layout);
+    addLinkParameters(layout);
     return layout;
 }
 

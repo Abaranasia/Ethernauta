@@ -1,5 +1,7 @@
 #include "PluginEditor.h"
 
+#include <ethernauta/VoiceLink.h>
+
 EthernautaEditor::EthernautaEditor(EthernautaAudioProcessor& processor)
     : juce::AudioProcessorEditor(processor), processor_(processor)
 {
@@ -47,10 +49,8 @@ EthernautaEditor::EthernautaEditor(EthernautaAudioProcessor& processor)
         refreshLatchAllButton();
     };
     addAndMakeVisible(latchAll_);
-    // Keep the label in sync with the six latch parameters, however they change.
-    for (int i = 0; i < kNumPanels; ++i)
-        processor.getValueTreeState().addParameterListener(
-            ethernauta::plugin::parameterId(i, ethernauta::plugin::VoiceParam::Latch), this);
+    // Keep the label in sync with the six latch parameters, and the panels with the links, however they change.
+    for (const auto& id : watchedParameterIds()) processor.getValueTreeState().addParameterListener(id, this);
     refreshLatchAllButton();
 
     masterLabel_.setText("Master", juce::dontSendNotification);
@@ -67,6 +67,7 @@ EthernautaEditor::EthernautaEditor(EthernautaAudioProcessor& processor)
         panels_[static_cast<std::size_t>(i)] = std::make_unique<VoicePanel>(processor.getValueTreeState(), i);
         addAndMakeVisible(*panels_[static_cast<std::size_t>(i)]);
     }
+    refreshLinks();
     setSize(kPanelWidth * kNumPanels + 2 * kMargin,
             kTopBarHeight + kChoirBarHeight + kMasterBarHeight + kPanelHeight + 2 * kMargin);
 }
@@ -74,18 +75,51 @@ EthernautaEditor::EthernautaEditor(EthernautaAudioProcessor& processor)
 EthernautaEditor::~EthernautaEditor()
 {
     // Stop the notifications first: after this nothing can call back into the half-destroyed editor.
-    for (int i = 0; i < kNumPanels; ++i)
-        processor_.getValueTreeState().removeParameterListener(
-            ethernauta::plugin::parameterId(i, ethernauta::plugin::VoiceParam::Latch), this);
+    for (const auto& id : watchedParameterIds()) processor_.getValueTreeState().removeParameterListener(id, this);
     cancelPendingUpdate();
+}
+
+std::vector<juce::String> EthernautaEditor::watchedParameterIds()
+{
+    using ethernauta::plugin::VoiceParam;
+    std::vector<juce::String> ids;
+    for (int i = 0; i < kNumPanels; ++i)
+        for (const auto which : {VoiceParam::Latch, VoiceParam::Wave, VoiceParam::Gain, VoiceParam::Pitch,
+                                 VoiceParam::Tuning, VoiceParam::Degree, VoiceParam::Octave, VoiceParam::Snap,
+                                 VoiceParam::Link})
+            ids.emplace_back(ethernauta::plugin::parameterId(i, which));
+    return ids;
 }
 
 void EthernautaEditor::parameterChanged(const juce::String&, float)
 {
-    if (juce::MessageManager::getInstance()->isThisTheMessageThread())
+    if (juce::MessageManager::getInstance()->isThisTheMessageThread()) {
         refreshLatchAllButton();
-    else
-        triggerAsyncUpdate(); // may be the audio thread or a host thread: only post, never touch the UI here
+        refreshLinks();
+    }
+    // From any thread (the audio thread, a host thread): only post, never touch the UI there. On the message
+    // thread this also re-applies the displayed values once the attachments have settled.
+    triggerAsyncUpdate();
+}
+
+void EthernautaEditor::handleAsyncUpdate()
+{
+    refreshLatchAllButton();
+    refreshLinks();
+}
+
+void EthernautaEditor::refreshLinks()
+{
+    std::array<int, kNumPanels> choices{};
+    for (int i = 0; i < kNumPanels; ++i) {
+        const auto* link = processor_.getValueTreeState().getRawParameterValue(
+            ethernauta::plugin::parameterId(i, ethernauta::plugin::VoiceParam::Link));
+        choices[static_cast<std::size_t>(i)] = juce::roundToInt(link->load());
+    }
+    for (int i = 0; i < kNumPanels; ++i)
+        if (auto* panel = panels_[static_cast<std::size_t>(i)].get())
+            panel->showLinkSource(processor_.getValueTreeState(),
+                                  ethernauta::resolveLinkSource(i, choices.data(), kNumPanels));
 }
 
 void EthernautaEditor::refreshLatchAllButton()

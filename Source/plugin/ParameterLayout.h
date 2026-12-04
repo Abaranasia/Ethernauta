@@ -29,7 +29,8 @@ inline constexpr float kGainParamMaxDb = 6.0f;
 // 4: choir tuning (extra "Choir" tuning choice, global "choir1_chord" and "choir2_chord").
 // 5: choir member drift (global "choir_drift").
 // 6: master volume (global "master_gain").
-inline constexpr int kStateSchemaVersion = 6;
+// 7: voice linking (per-voice "link" choice).
+inline constexpr int kStateSchemaVersion = 7;
 
 // Version hint attached to every parameter. Parameter IDs are stable strings and must never change
 // once shipped (hosts store automation against them).
@@ -40,23 +41,26 @@ inline constexpr int kSnapParameterVersion = 3;
 inline constexpr int kChoirParameterVersion = 4;
 inline constexpr int kDriftParameterVersion = 5;
 inline constexpr int kMasterParameterVersion = 6;
+inline constexpr int kLinkParameterVersion = 7;
 
-enum class VoiceParam { Wave, Latch, Gain, Pitch, Tuning, Degree, Octave, Snap };
+enum class VoiceParam { Wave, Latch, Gain, Pitch, Tuning, Degree, Octave, Snap, Link };
 
 // Parameter counts. Host automation may address parameters by index, so the layout order is
 // append-only: [wave, latch, gain, pitch] for voices 1..N (the original layout), then
 // [tuning, degree, octave] for voices 1..N, then the global [root], then [snap] for voices 1..N and
 // the global [snap_hysteresis], then the globals [choir1_chord, choir2_chord], then [choir_drift], then
-// [master_gain]. New parameters go at the end, never in between, and existing ones are never reordered.
+// [master_gain], then [link] for voices 1..N. New parameters go at the end, never in between, and existing ones are never reordered.
 inline constexpr int kNumBaseVoiceParams = 4;   // wave, latch, gain, pitch
 inline constexpr int kNumTuningVoiceParams = 3; // tuning, degree, octave
 inline constexpr int kNumSnapVoiceParams = 1;   // snap
-inline constexpr int kNumVoiceParams = kNumBaseVoiceParams + kNumTuningVoiceParams + kNumSnapVoiceParams;
+inline constexpr int kNumLinkVoiceParams = 1;   // link
+inline constexpr int kNumVoiceParams =
+    kNumBaseVoiceParams + kNumTuningVoiceParams + kNumSnapVoiceParams + kNumLinkVoiceParams;
 inline constexpr int kNumGlobalParams = 6;      // root, snap_hysteresis, choir1_chord, choir2_chord, choir_drift, master_gain
 inline constexpr int kTotalParams = kNumVoices * kNumVoiceParams + kNumGlobalParams;
 
 // Stable parameter ID for a zero-based voice index: "v1_wave", "v1_latch", "v1_gain", "v1_pitch",
-// "v1_tuning", "v1_degree", "v1_octave", "v1_snap", ...
+// "v1_tuning", "v1_degree", "v1_octave", "v1_snap", "v1_link", ...
 std::string parameterId(int voiceIndex, VoiceParam which);
 
 // Global tuning root (MIDI note, whole notes, same range as the voice pitch).
@@ -89,6 +93,19 @@ inline constexpr float kChoirDriftDefaultCents = 0.0f;
 inline constexpr const char* kMasterGainParamId = "master_gain";
 inline constexpr float kMasterGainDefaultDb = 0.0f;
 
+// Voice link choice per voice ("v{n}_link"): choice 0 = None (default), choice k = follow voice k. The
+// list is the same for every voice; a voice selecting itself is treated as None (see VoiceLink.h), so the
+// choice list stays stable. A follower copies wave, gain, pitch, tuning, degree, octave and snap from its
+// source; it never copies its latch.
+inline constexpr int kNumLinkChoices = kNumVoices + 1;
+inline juce::StringArray voiceLinkNames()
+{
+    juce::StringArray names;
+    names.add("None");
+    for (int v = 1; v <= kNumVoices; ++v) names.add("V" + juce::String(v));
+    return names;
+}
+
 // Display names of the chord choices, in ethernauta::ChoirChord order (shared by the parameter layout
 // and the editor's selectors).
 inline constexpr const char* kChoirChordNames[ethernauta::kNumChoirChords] = {"Major", "Minor", "Septimal Minor",
@@ -119,6 +136,9 @@ void addDriftParameters(juce::AudioProcessorValueTreeState::ParameterLayout& lay
 
 // Appends the master volume (after the choir drift, so no earlier index moves).
 void addMasterParameters(juce::AudioProcessorValueTreeState::ParameterLayout& layout);
+
+// Appends the voice link choice of every voice (after the master volume, so no earlier index moves).
+void addLinkParameters(juce::AudioProcessorValueTreeState::ParameterLayout& layout);
 
 // Appends the original four parameters of one voice (wave, latch, gain, pitch).
 void addVoiceBaseParameters(juce::AudioProcessorValueTreeState::ParameterLayout& layout, int voiceIndex);
