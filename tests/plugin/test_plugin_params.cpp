@@ -454,3 +454,25 @@ TEST_CASE("The Latch All button follows the latch parameters and drives them", "
     for (auto* child : second->getChildren())
         if (auto* b = dynamic_cast<juce::TextButton*>(child)) CHECK(b->getButtonText() == "Unlatch All");
 }
+
+TEST_CASE("Every voice panel offers all five tuning modes, including Choir", "[plugin][editor][tuning]")
+{
+    EthernautaAudioProcessor proc;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    REQUIRE(editor != nullptr);
+    int panels = 0;
+    for (auto* child : editor->getChildren()) {
+        auto* panel = dynamic_cast<VoicePanel*>(child);
+        if (panel == nullptr) continue;
+        ++panels;
+        int tuningCombos = 0;
+        for (auto* inner : panel->getChildren()) {
+            auto* combo = dynamic_cast<juce::ComboBox*>(inner);
+            if (combo == nullptr || combo->getNumItems() != 5 || combo->getItemText(0) != "Free") continue;
+            ++tuningCombos;
+            CHECK(combo->getItemText(4) == "Choir");
+        }
+        CHECK(tuningCombos == 1);
+    }
+    CHECK(panels == ep::kNumVoices);
+}

@@ -32,7 +32,7 @@ VoicePanel::VoicePanel(juce::AudioProcessorValueTreeState& apvts, int voiceIndex
     addAndMakeVisible(waveform_);
     addAndMakeVisible(latch_);
 
-    tuning_.addItemList(juce::StringArray{"Free", "12-TET", "Just", "Degree"}, 1);
+    tuning_.addItemList(juce::StringArray{"Free", "12-TET", "Just", "Degree", "Choir"}, 1);
     addAndMakeVisible(tuning_);
     for (int i = 0; i < ethernauta::kNumJustDegrees; ++i) {
         const auto& d = ethernauta::kJustTable[i];
