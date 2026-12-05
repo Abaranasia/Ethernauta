@@ -31,3 +31,6 @@ Thumbs.db
 
 build/
 build-plugin*/
+
+# Installer output (never commit installer binaries)
+installer/Output/

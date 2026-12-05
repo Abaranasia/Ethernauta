@@ -180,6 +180,31 @@ hash-pinned (see `ci.yml`), and uploads the log as the `pluginval-log` artifact.
 
 Other options: `-DETHERNAUTA_JUCE_DIR=<path>`, `-DETHERNAUTA_JUCE_FETCH=OFF`, `-DETHERNAUTA_SANITIZE=ON` (clang/gcc).
 
+## Building the Windows installer
+
+Prerequisite: [Inno Setup](https://jrsoftware.org/isinfo.php) 6 or 7 (for example `scoop install extras/inno-setup`).
+The script finds `ISCC.exe` on `PATH` or in the usual install folders; otherwise pass `-IsccPath`.
+
+```
+powershell -ExecutionPolicy Bypass -File scripts/build-installer.ps1
+```
+
+It reads the version from `project(Ethernauta VERSION ...)` in `CMakeLists.txt`, builds the Release VST3 and
+Standalone in `build-plugin-release`, checks the artefacts, compiles `installer/Ethernauta.iss` and prints the
+path and SHA256 of `installer/Output/Ethernauta-<version>-Windows-x64-Setup.exe` (gitignored; publish it as a
+GitHub Release asset). What it installs (64-bit Windows only, administrator rights required):
+
+| Component | Location |
+|---|---|
+| VST3 plugin | `C:\Program Files\Common Files\VST3\Ethernauta.vst3\` (whole bundle folder) |
+| Standalone app | `C:\Program Files\Ethernauta\Ethernauta.exe` plus a Start Menu entry |
+| `LICENSE`, `THIRD_PARTY_NOTICES.md` | `C:\Program Files\Ethernauta\` (always) |
+
+Both components are selectable; the uninstaller removes everything it installed. The installer is NOT code
+signed yet, so Windows SmartScreen will warn on first run: click "More info", then "Run anyway". Signing is a
+later step (the marked spot is in `scripts/build-installer.ps1`). The source-code URL shown in the installer is
+`SourceUrl` at the top of `installer/Ethernauta.iss`. The `AppId` GUID in that file must never change.
+
 ## Roadmap
 
 1. One voice (done).
@@ -187,7 +212,7 @@ Other options: `-DETHERNAUTA_JUCE_DIR=<path>`, `-DETHERNAUTA_JUCE_FETCH=OFF`, `-
 3. Autotune / harmonic tuning (slice 1 done: shared root, modes, glide).
 4. Choirs (slice 1 done: triads from the shared root; slice 2 done: more chord types, 3- or 4-note chords filling voices in order; slice 3 done: slow per-member drift; timbre/formants and linking later). Chord Tone slice 2 of 3 done: a free voice follows one note of a chord. Chord feedback slice 3 of 3 done: per-voice chord role badges (chords and free voices).
 5. Linking voices to replicate one voice's setup (slice 1 done: one-way links of the per-voice sound and tuning settings; offsets and chains deliberately out of scope).
-6. Release hardening: pluginval level 10 in CI, CPU budget test, license decision (done: AGPL-3.0-or-later), installers.
+6. Release hardening: pluginval level 10 in CI, CPU budget test, license decision (done: AGPL-3.0-or-later), Windows installer (done: Inno Setup, VST3 + Standalone, unsigned). Still open: code signing, macOS/AU.
 
 Testing status (what is covered and what is pending) is tracked in `.claude/skills/juce-plugin-testing/SKILL.md`.
 
