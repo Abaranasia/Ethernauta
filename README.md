@@ -4,7 +4,7 @@ A JUCE + C++ drone synthesizer with six independent drone voices. Each voice has
 a latch switch (the voice keeps sounding until toggled off), a gain fader and a pitch control.
 
 Status: step 5, slice 1. Six independent voices (`Voice 1`..`Voice 6`), click-free waveform switching, an
-output headroom stage, a shared-root tuning engine (free, 12-TET, just, degree, choir) with glide, snap
+output headroom stage, a shared-root tuning engine (free, 12-TET, just, degree, choir, chord tone) with glide, snap
 controls, choir tuning (3- and 4-note chords from the shared root, each with an on/off toggle), slow per-member choir drift, a master volume, a Latch All button, voice linking and plugin-layer tests.
 No general modulation or roughness model yet.
 
@@ -14,7 +14,7 @@ License: undecided (no LICENSE file yet).
 
 | Path | Contents |
 |---|---|
-| `Source/core` | `ethernauta_core`: JUCE-free, real-time-safe C++17 static library. `Oscillator` (PolyBLEP sine/saw/square, triangle; 5 ms waveform crossfade), `ParamSmoother`, `LatchGate`, `DroneVoice`, `VoiceParams`, `MasterStage`, `MasterVolume` (smoothed output level), `Tuning` (math + just table), `Choir` (chord ratios and the in-order voice resolver), `TuningEngine`, `DriftLfo` (slow choir drift source), `VoiceLink` (pure voice link resolver) |
+| `Source/core` | `ethernauta_core`: JUCE-free, real-time-safe C++17 static library. `Oscillator` (PolyBLEP sine/saw/square, triangle; 5 ms waveform crossfade), `ParamSmoother`, `LatchGate`, `DroneVoice`, `VoiceParams`, `MasterStage`, `MasterVolume` (smoothed output level), `Tuning` (math + just table), `Choir` (chord ratios and the in-order voice resolver), `TuningEngine` (incl. the Chord Tone mode), `DriftLfo` (slow choir drift source), `VoiceLink` (pure voice link resolver) |
 | `Source/plugin` | `EthernautaPlugin` (VST3 + Standalone): processor, editor, `VoicePanel`, parameter layout |
 | `tests` | Catch2 v3 tests for the core, plus a guard that the core links no JUCE |
 | `tests/plugin` | Opt-in Catch2 tests of the real processor, parameter layout, state and editor (needs `ETHERNAUTA_BUILD_PLUGIN=ON`) |
@@ -29,7 +29,7 @@ Design notes:
 - Gain is in dB; at or below -60 dB the voice is exactly muted. Pitch is a fractional MIDI note plus cents (default A2 = 110 Hz).
 - Block-size independent: any block split renders bit-identical audio.
 - Six voices: `kNumVoices` in `Source/plugin/ParameterLayout.h` is the single count used by the layout, processor and editor.
-- Parameter IDs are stable strings per voice: `v1_wave`, `v1_latch`, `v1_gain`, `v1_pitch`, `v1_tuning`, `v1_degree`, `v1_octave` ... `v6_*`, plus `v1_snap` ... `v6_snap` and the globals `root`, `snap_hysteresis`, `choir1_chord`, `choir2_chord`, `choir_drift`, `master_gain`, `v1_link` ... `v6_link`, and `choir1_on`, `choir2_on` (62 parameters). Parameter order is append-only because hosts may automate by index: `v1..v6` wave/latch/gain/pitch first (the original layout), then `v1..v6` tuning/degree/octave, then `root`, then `v1..v6` snap and `snap_hysteresis`, then `choir1_chord`, `choir2_chord`, then `choir_drift`, then `master_gain`, then `v1..v6` link, then `choir1_on`, `choir2_on`; new parameters are appended, never inserted. Defaults: sine, unlatched, -12 dB; pitches form an open A-major stack (A2 E3 A3 C#4 E4 A4); tuning Free.
+- Parameter IDs are stable strings per voice: `v1_wave`, `v1_latch`, `v1_gain`, `v1_pitch`, `v1_tuning`, `v1_degree`, `v1_octave` ... `v6_*`, plus `v1_snap` ... `v6_snap` and the globals `root`, `snap_hysteresis`, `choir1_chord`, `choir2_chord`, `choir_drift`, `master_gain`, `v1_link` ... `v6_link`, and `choir1_on`, `choir2_on`, and `v1_tonechord`, `v1_tonenote` ... `v6_tonechord`, `v6_tonenote` (74 parameters). Parameter order is append-only because hosts may automate by index: `v1..v6` wave/latch/gain/pitch first (the original layout), then `v1..v6` tuning/degree/octave, then `root`, then `v1..v6` snap and `snap_hysteresis`, then `choir1_chord`, `choir2_chord`, then `choir_drift`, then `master_gain`, then `v1..v6` link, then `choir1_on`, `choir2_on` (indices 60-61), then `tonechord`, `tonenote` voice by voice (indices 62-73); new parameters are appended, never inserted. Defaults: sine, unlatched, -12 dB; pitches form an open A-major stack (A2 E3 A3 C#4 E4 A4); tuning Free.
 - Headroom: the summed voices pass through a fixed -6 dB trim and `tanh`, so six latched full-gain voices stay within [-1, 1]; silence stays exactly 0.
 - A waveform change while sounding crossfades over 5 ms (no click); while idle it switches instantly. A gain change while idle (or at latch) never ramps.
 
@@ -46,18 +46,19 @@ default 45 = A2 = 110 Hz). Each voice picks a mode (`v{n}_tuning`):
 | Just | `pitch` snapped to the nearest entry of the 16-entry just scale relative to the root (octave kept), plus `octave` octaves |
 | Degree | `root * ratio(degree) * 2^octave`; `pitch` is ignored |
 | Choir | `root * ratio(chord, member) * 2^octave`; `pitch` is ignored (see below) |
+| Chord Tone | `root * ratio(chord, note) * 2^octave` for one chosen note of choir 1 or 2; `pitch` is ignored (see below) |
 
 - `v{n}_degree` indexes the table in `Tuning.h`: 0..15 are the octave-reduced 5-/7-limit intervals sorted by cents (`1/1` ... `15/8`), 16 is `2/1`, 17..32 are harmonic partials 1..16. The order is frozen; entries may only be appended.
 - `v{n}_octave` is an integer -3..+3 added to the tuned result.
 - Snapping uses 3 cents of hysteresis: a voice leaves its grid point only when another is more than 3 cents closer, so jitter at a midpoint cannot flap it. A root change re-snaps Free-pitch voices on the new grid; Degree voices keep exact ratios to the root and transpose with it.
 - Frequency changes glide: while a voice sounds, its frequency moves to the new target with a one-pole of 80 ms in the log (cents) domain, so retuning does not click. An idle voice jumps straight to its target. The glide also applies to the plain pitch knob. It advances per sample, so rendering stays bit-identical for any block size.
-- The pitch dial stays enabled in every mode (it is the value to tune in 12-TET and Just); only Degree and Choir ignore it.
+- The pitch dial stays enabled in every mode (it is the value to tune in 12-TET and Just); only Degree, Choir and Chord Tone ignore it.
 - State schema 2 added these parameters; state saved by schema 1 loads with the tuning parameters at their defaults.
 - Out of scope for this slice: root cents, modulation, roughness model.
 
 ### Choir tuning
 
-A choir is a musical chord: a group of voices tuned together from the one shared root (never neighbour to neighbour, so no comma drift). Each chord has 3 or 4 notes (member 0 = root). Set a voice's tuning to `Choir` (the last `v{n}_tuning` choice) and pick the chords with the global `choir1_chord` / `choir2_chord` (editor: "Choir 1" / "Choir 2"):
+A choir is a musical chord: a group of voices tuned together from the one shared root (never neighbour to neighbour, so no comma drift). Each chord has 3 or 4 notes (member 0 = root). Set a voice's tuning to `Choir` (the fifth `v{n}_tuning` choice) and pick the chords with the global `choir1_chord` / `choir2_chord` (editor: "Choir 1" / "Choir 2"):
 
 | Chord | Notes | Root | 2nd | 3rd | 4th |
 |---|---|---|---|---|---|
@@ -78,6 +79,18 @@ A choir is a musical chord: a group of voices tuned together from the one shared
 - `v{n}_octave` still transposes each voice; `pitch` is ignored in Choir mode. The chord order is frozen (`Choir.h`); entries may only be appended (the six new chords were appended after Supermajor).
 - State schema 4 added the chord parameters; older state loads with both chords at Major. State schema 8 added the on/off toggles; older state loads with both chords on. Appending chord choices needs no schema bump: the state stores the choice index, so earlier presets load to the same chord.
 
+### Chord Tone tuning
+
+A free voice can tune itself to one note of a chord instead of sitting in a chord slot. Set the voice's tuning to `Chord Tone` (the last `v{n}_tuning` choice, appended after Choir) and pick the chord and the note with `v{n}_tonechord` (`Chord 1` default, `Chord 2`) and `v{n}_tonenote` (`Note 1` default = the root, up to `Note 4`). Editor: the voice panel has a "Chord" and a "Note" selector under the Degree selector, enabled only while the voice's tuning is Chord Tone.
+
+- The voice plays `root * ratio(chord, note) * 2^octave`: the same ratio table as Choir, the shared root, and the voice's `v{n}_octave` dial shifts it up or down (-3..+3). `pitch` is ignored.
+- It follows the chosen choir's CURRENT chord type live: changing `choir1_chord` retunes the voice with the usual 80 ms glide. It keeps following when that choir is switched OFF (`choir1_on` / `choir2_on`), so a chord can be muted while its notes still sound on free voices.
+- A note past the chord's size (Note 4 of a triad) resolves to the root. This is the same sanitising contract as `choirRatio` / `choirEntry` (`chordToneRatio` in `Source/core/include/ethernauta/Choir.h`).
+- Chord Tone voices are free voices: they get no choir drift (drift stays limited to Choir-tuned voices in an active chord) and they do not use chord slots by position. The slots stay positional as before, and only Choir-tuned voices use the chord ratio.
+- Entering or leaving Chord Tone clears the voice's snap memory, exactly like Choir, so a later Just selection starts fresh.
+- Voice linking: `tonechord` and `tonenote` are linked fields. A follower copies them together with the source's tuning, so a follower of a Chord Tone voice plays the same note; its selectors are locked and show the source's values.
+- State schema 9 added these parameters; older state loads with every voice on Chord 1, Note 1.
+
 ### Choir drift
 
 The global `choir_drift` (0..6 cents, step 0.1, default 0 = off; editor: "Drift", second row) makes every Choir-tuned voice that sits in a chord wander by up to +-depth cents so the members of a choir are not perfectly static. Other tuning modes never drift, and depth 0 renders bit-identically to a synth without the feature.
@@ -95,7 +108,7 @@ The global `master_gain` (-60..0 dB, step 0.1, default 0 dB; editor: "Master", t
 
 ### Voice linking
 
-Each voice has a `v{n}_link` choice (editor: "Link" row, between Latch and Tuning): None (default), V1 ... V6. A voice linked to a source voice plays the source's waveform, gain, pitch, tuning, degree, octave and snap strength; the global snap hysteresis, choir chords and chord on/off toggles stay global. Rules:
+Each voice has a `v{n}_link` choice (editor: "Link" row, between Latch and Tuning): None (default), V1 ... V6. A voice linked to a source voice plays the source's waveform, gain, pitch, tuning, degree, octave, snap strength and Chord Tone chord and note; the global snap hysteresis, choir chords and chord on/off toggles stay global. Rules:
 
 - Linking is one-way and has no offsets. The latch is never copied: each voice keeps its own latch, so a follower sounds only when it is latched itself.
 - No chains: if the chosen source is itself linked, or a voice selects itself, the link is ignored and the voice uses its own values. The list is the same for every voice (a voice's own entry is greyed out in the editor) and a self-selection counts as None.
@@ -143,7 +156,7 @@ Other options: `-DETHERNAUTA_JUCE_DIR=<path>`, `-DETHERNAUTA_JUCE_FETCH=OFF`, `-
 1. One voice (done).
 2. Six independent voices (done).
 3. Autotune / harmonic tuning (slice 1 done: shared root, modes, glide).
-4. Choirs (slice 1 done: triads from the shared root; slice 2 done: more chord types, 3- or 4-note chords filling voices in order; slice 3 done: slow per-member drift; timbre/formants and linking later).
+4. Choirs (slice 1 done: triads from the shared root; slice 2 done: more chord types, 3- or 4-note chords filling voices in order; slice 3 done: slow per-member drift; timbre/formants and linking later). Chord Tone slice 2 of 3 done: a free voice follows one note of a chord (the richer visual chord feedback is slice 3).
 5. Linking voices to replicate one voice's setup (slice 1 done: one-way links of the per-voice sound and tuning settings; offsets and chains deliberately out of scope).
 6. Release hardening: pluginval level 10 in CI, CPU budget test, license decision, installers.
 

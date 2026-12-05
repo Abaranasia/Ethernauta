@@ -154,6 +154,14 @@ double TuningEngine::targetHz(int voice, const VoiceTuning& tuning, double freeH
             return rootHz_ * choirRatio(tuning.choirChords[slot.choir], slot.member)
                    * std::exp2(static_cast<double>(octave));
         }
+        case TuningMode::ChordTone: {
+            // A free voice on one note of a chord: it follows the chosen choir's chord type live and keeps
+            // following it when that choir is switched off. No slot, no snap memory, own pitch ignored.
+            mem.mode = TuningMode::ChordTone;
+            const int choir = tuning.toneChoir == 1 ? 1 : 0;
+            return rootHz_ * chordToneRatio(tuning.choirChords[choir], tuning.toneNote)
+                   * std::exp2(static_cast<double>(octave));
+        }
         case TuningMode::Free:
             break;
     }

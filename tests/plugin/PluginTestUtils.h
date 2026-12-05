@@ -75,6 +75,16 @@ inline std::vector<std::string> expectedChoirOnIds()
     return {"choir1_on", "choir2_on"};
 }
 
+// Parameters added with Chord Tone tuning (state schema 9): per voice a chord choice and a note choice,
+// appended after the chord toggles.
+inline std::vector<std::string> expectedToneIds(int numVoices)
+{
+    std::vector<std::string> ids;
+    for (int v = 1; v <= numVoices; ++v)
+        for (const char* suffix : {"tonechord", "tonenote"}) ids.push_back("v" + std::to_string(v) + "_" + suffix);
+    return ids;
+}
+
 inline std::vector<std::string> allExpectedIds(int numVoices)
 {
     auto ids = expectedIds(numVoices);
@@ -92,6 +102,8 @@ inline std::vector<std::string> allExpectedIds(int numVoices)
     ids.insert(ids.end(), link.begin(), link.end());
     const auto choirOn = expectedChoirOnIds();
     ids.insert(ids.end(), choirOn.begin(), choirOn.end());
+    const auto tone = expectedToneIds(numVoices);
+    ids.insert(ids.end(), tone.begin(), tone.end());
     return ids;
 }
 

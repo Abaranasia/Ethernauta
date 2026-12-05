@@ -53,6 +53,11 @@ TEST_CASE("Parameter order is append-only so index-based host automation survive
     // Then the chord on/off toggles (appended after the voice links, indices 60 and 61 zero-based).
     expected.push_back("choir1_on");
     expected.push_back("choir2_on");
+    // Then Chord Tone: per voice a chord and a note choice, voice by voice (indices 62..73 zero-based).
+    for (int v = 0; v < ep::kNumVoices; ++v) {
+        expected.push_back(voiceId(v, "tonechord"));
+        expected.push_back(voiceId(v, "tonenote"));
+    }
     REQUIRE(expected.size() == static_cast<std::size_t>(ep::kTotalParams));
 
     for (int i = 0; i < params.size(); ++i) {
@@ -89,6 +94,9 @@ TEST_CASE("Every voice has its stable parameter IDs", "[plugin][params]")
         CHECK(ep::parameterId(v, ep::VoiceParam::Degree) == voiceId(v, "degree"));
         CHECK(ep::parameterId(v, ep::VoiceParam::Octave) == voiceId(v, "octave"));
         CHECK(ep::parameterId(v, ep::VoiceParam::Snap) == voiceId(v, "snap"));
+        CHECK(ep::parameterId(v, ep::VoiceParam::Link) == voiceId(v, "link"));
+        CHECK(ep::parameterId(v, ep::VoiceParam::ToneChord) == voiceId(v, "tonechord"));
+        CHECK(ep::parameterId(v, ep::VoiceParam::ToneNote) == voiceId(v, "tonenote"));
     }
     CHECK(std::string(ep::kRootParamId) == "root");
     CHECK(std::string(ep::kSnapHysteresisParamId) == "snap_hysteresis");
@@ -128,7 +136,7 @@ TEST_CASE("Tuning parameters expose the documented ranges and defaults", "[plugi
     for (int v = 0; v < ep::kNumVoices; ++v) {
         INFO("voice " << v + 1);
         const auto& tuning = param(proc, voiceId(v, "tuning"));
-        CHECK(tuning.getNumSteps() == 5);
+        CHECK(tuning.getNumSteps() == 6);
         CHECK(tuning.convertFrom0to1(tuning.getDefaultValue()) == 0.0f); // Free
         CHECK(raw(proc, voiceId(v, "tuning")) == 0.0f);
         CHECK(tuning.getText(tuning.convertTo0to1(0.0f), 32) == "Free");
@@ -136,6 +144,7 @@ TEST_CASE("Tuning parameters expose the documented ranges and defaults", "[plugi
         CHECK(tuning.getText(tuning.convertTo0to1(2.0f), 32) == "Just");
         CHECK(tuning.getText(tuning.convertTo0to1(3.0f), 32) == "Degree");
         CHECK(tuning.getText(tuning.convertTo0to1(4.0f), 32) == "Choir"); // appended: 0..3 keep their meaning
+        CHECK(tuning.getText(tuning.convertTo0to1(5.0f), 32) == "Chord Tone"); // appended after Choir
 
         const auto& degree = param(proc, voiceId(v, "degree"));
         CHECK(degree.getNumSteps() == ethernauta::kNumJustDegrees);
@@ -176,8 +185,8 @@ TEST_CASE("Existing parameters keep their IDs at their original indices", "[plug
 TEST_CASE("Snap parameters expose the documented ranges and defaults", "[plugin][params][snap]")
 {
     EthernautaAudioProcessor proc;
-    CHECK(ep::kTotalParams == 62); // 50 before the choir chords, 52 before the choir drift, 53 before the master, 54 before the links
-    CHECK(proc.getParameters().size() == 62);
+    CHECK(ep::kTotalParams == 74); // 50 before the choir chords, 52 before the choir drift, 53 before the master, 54 before the links, 62 before Chord Tone
+    CHECK(proc.getParameters().size() == 74);
 
     for (int v = 0; v < ep::kNumVoices; ++v) {
         INFO("voice " << v + 1);
@@ -245,7 +254,7 @@ TEST_CASE("Master gain parameter exposes the documented range and default", "[pl
     CHECK(master.getText(master.convertTo0to1(-6.0f), 32) == "-6.0");
     CHECK(master.getText(master.convertTo0to1(-60.0f), 32) == "-inf"); // muted, like the voice gain
     // Its index is the one after the choir drift (the voice links follow it).
-    CHECK(proc.getParameters().size() == 62);
+    CHECK(proc.getParameters().size() == 74);
     const auto* last = dynamic_cast<juce::HostedAudioProcessorParameter*>(proc.getParameters()[53]);
     REQUIRE(last != nullptr);
     CHECK(last->getParameterID().toStdString() == "master_gain");
@@ -268,6 +277,36 @@ TEST_CASE("Voice link parameters expose the documented choices and defaults", "[
         const auto* hosted = dynamic_cast<juce::HostedAudioProcessorParameter*>(proc.getParameters()[54 + v]);
         REQUIRE(hosted != nullptr);
         CHECK(hosted->getParameterID().toStdString() == id);
+    }
+}
+
+TEST_CASE("Chord Tone parameters expose the documented choices, defaults and indices", "[plugin][params][tone]")
+{
+    EthernautaAudioProcessor proc;
+    CHECK(ep::kTotalParams == 74);
+    for (int v = 0; v < ep::kNumVoices; ++v) {
+        INFO("voice " << v + 1);
+        const auto chordId = voiceId(v, "tonechord");
+        const auto noteId = voiceId(v, "tonenote");
+        const auto& chord = param(proc, chordId);
+        CHECK(chord.getNumSteps() == 2);
+        CHECK(chord.convertFrom0to1(chord.getDefaultValue()) == 0.0f); // Chord 1
+        CHECK(raw(proc, chordId) == 0.0f);
+        CHECK(chord.getText(chord.convertTo0to1(0.0f), 32) == "Chord 1");
+        CHECK(chord.getText(chord.convertTo0to1(1.0f), 32) == "Chord 2");
+        const auto& note = param(proc, noteId);
+        CHECK(note.getNumSteps() == 4);
+        CHECK(note.convertFrom0to1(note.getDefaultValue()) == 0.0f); // Note 1 = the root
+        CHECK(raw(proc, noteId) == 0.0f);
+        for (int i = 0; i < 4; ++i)
+            CHECK(note.getText(note.convertTo0to1(static_cast<float>(i)), 32) == juce::String("Note ") + juce::String(i + 1));
+        // Appended after the chord toggles (60, 61): voice by voice, chord then note.
+        const auto* hostedChord = dynamic_cast<juce::HostedAudioProcessorParameter*>(proc.getParameters()[62 + 2 * v]);
+        const auto* hostedNote = dynamic_cast<juce::HostedAudioProcessorParameter*>(proc.getParameters()[63 + 2 * v]);
+        REQUIRE(hostedChord != nullptr);
+        REQUIRE(hostedNote != nullptr);
+        CHECK(hostedChord->getParameterID().toStdString() == chordId);
+        CHECK(hostedNote->getParameterID().toStdString() == noteId);
     }
 }
 
@@ -532,7 +571,7 @@ TEST_CASE("The Latch All button follows the latch parameters and drives them", "
         if (auto* b = dynamic_cast<juce::TextButton*>(child)) CHECK(b->getButtonText() == "Unlatch All");
 }
 
-TEST_CASE("Every voice panel offers all five tuning modes, including Choir", "[plugin][editor][tuning]")
+TEST_CASE("Every voice panel offers all six tuning modes, including Choir and Chord Tone", "[plugin][editor][tuning]")
 {
     EthernautaAudioProcessor proc;
     std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
@@ -545,9 +584,10 @@ TEST_CASE("Every voice panel offers all five tuning modes, including Choir", "[p
         int tuningCombos = 0;
         for (auto* inner : panel->getChildren()) {
             auto* combo = dynamic_cast<juce::ComboBox*>(inner);
-            if (combo == nullptr || combo->getNumItems() != 5 || combo->getItemText(0) != "Free") continue;
+            if (combo == nullptr || combo->getNumItems() != 6 || combo->getItemText(0) != "Free") continue;
             ++tuningCombos;
             CHECK(combo->getItemText(4) == "Choir");
+            CHECK(combo->getItemText(5) == "Chord Tone");
         }
         CHECK(tuningCombos == 1);
     }
@@ -561,6 +601,8 @@ struct PanelControls {
     juce::ComboBox* tuning = nullptr;
     juce::ComboBox* degree = nullptr;
     juce::ComboBox* link = nullptr;
+    juce::ComboBox* toneChord = nullptr;
+    juce::ComboBox* toneNote = nullptr;
     juce::Slider* octave = nullptr;
     juce::Slider* snap = nullptr;
     juce::Slider* gain = nullptr;
@@ -574,8 +616,9 @@ PanelControls findControls(VoicePanel& panel)
     for (auto* child : panel.getChildren()) {
         if (auto* combo = dynamic_cast<juce::ComboBox*>(child)) {
             switch (combo->getNumItems()) {
-                case 4: c.waveform = combo; break;
-                case 5: c.tuning = combo; break;
+                case 2: c.toneChord = combo; break;
+                case 4: (combo->getItemText(0) == "Note 1" ? c.toneNote : c.waveform) = combo; break;
+                case 6: c.tuning = combo; break;
                 case 7: c.link = combo; break;
                 default: c.degree = combo; break;
             }
@@ -727,4 +770,95 @@ TEST_CASE("An editor opened on an already linked state starts locked", "[plugin]
     CHECK_FALSE(c.gain->isEnabled());
     CHECK(c.gain->getValue() == Catch::Approx(-3.0));
     CHECK(c.link->getSelectedItemIndex() == 1);
+}
+
+TEST_CASE("Every voice panel has Chord and Note selectors, enabled only for Chord Tone tuning and clear of the rest",
+          "[plugin][editor][tone]")
+{
+    EthernautaAudioProcessor proc;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    for (int v = 0; v < ep::kNumVoices; ++v) {
+        auto* panel = panelOf(*editor, v);
+        REQUIRE(panel != nullptr);
+        const auto c = findControls(*panel);
+        REQUIRE(c.toneChord != nullptr);
+        REQUIRE(c.toneNote != nullptr);
+        CHECK(c.toneChord->getItemText(0) == "Chord 1");
+        CHECK(c.toneChord->getItemText(1) == "Chord 2");
+        CHECK(c.toneNote->getItemText(0) == "Note 1");
+        CHECK(c.toneNote->getItemText(3) == "Note 4");
+        CHECK(c.toneChord->getSelectedItemIndex() == 0);
+        CHECK(c.toneNote->getSelectedItemIndex() == 0);
+        // Visible, inside the panel and overlapping no other control (a label may share a row, never a control).
+        for (auto* tone : {static_cast<juce::Component*>(c.toneChord), static_cast<juce::Component*>(c.toneNote)}) {
+            CHECK(tone->isVisible());
+            CHECK(panel->getLocalBounds().contains(tone->getBounds()));
+            for (auto* other : panel->getChildren()) {
+                if (other == tone) continue;
+                INFO("overlaps a sibling");
+                CHECK_FALSE(tone->getBounds().intersects(other->getBounds()));
+            }
+        }
+        // Disabled while the tuning is not Chord Tone (the default is Free), for every other mode too.
+        CHECK_FALSE(c.toneChord->isEnabled());
+        CHECK_FALSE(c.toneNote->isEnabled());
+        for (const float mode : {1.0f, 2.0f, 3.0f, 4.0f}) {
+            setPlain(proc, voiceId(v, "tuning"), mode);
+            CHECK_FALSE(c.toneChord->isEnabled());
+            CHECK_FALSE(c.toneNote->isEnabled());
+        }
+        setPlain(proc, voiceId(v, "tuning"), 5.0f); // Chord Tone
+        CHECK(c.toneChord->isEnabled());
+        CHECK(c.toneNote->isEnabled());
+        setPlain(proc, voiceId(v, "tuning"), 0.0f);
+        CHECK_FALSE(c.toneChord->isEnabled());
+    }
+}
+
+TEST_CASE("The Chord and Note selectors are attached to the voice's parameters", "[plugin][editor][tone]")
+{
+    EthernautaAudioProcessor proc;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    const auto c = findControls(*panelOf(*editor, 2));
+    setPlain(proc, voiceId(2, "tonechord"), 1.0f);
+    setPlain(proc, voiceId(2, "tonenote"), 3.0f);
+    CHECK(c.toneChord->getSelectedItemIndex() == 1);
+    CHECK(c.toneNote->getSelectedItemIndex() == 3);
+    c.toneNote->setSelectedItemIndex(2, juce::sendNotificationSync);
+    CHECK(raw(proc, voiceId(2, "tonenote")) == 2.0f);
+    CHECK(raw(proc, voiceId(3, "tonenote")) == 0.0f); // other voices untouched
+}
+
+TEST_CASE("A follower of a Chord Tone voice locks the Chord and Note selectors and shows the source's values",
+          "[plugin][editor][tone][link]")
+{
+    EthernautaAudioProcessor proc;
+    setPlain(proc, voiceId(0, "tuning"), 5.0f);
+    setPlain(proc, voiceId(0, "tonechord"), 1.0f);
+    setPlain(proc, voiceId(0, "tonenote"), 2.0f);
+    setPlain(proc, voiceId(1, "tuning"), 0.0f); // the follower's own tuning is Free
+    setPlain(proc, voiceId(1, "tonenote"), 1.0f);
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    const auto c = findControls(*panelOf(*editor, 1));
+    CHECK_FALSE(c.toneChord->isEnabled());
+
+    setPlain(proc, voiceId(1, "link"), 1.0f); // voice 2 follows V1, which is Chord Tone
+    // The selectors show the source's values but stay locked (a follower's controls are display only).
+    CHECK_FALSE(c.toneChord->isEnabled());
+    CHECK_FALSE(c.toneNote->isEnabled());
+    CHECK(c.tuning->getSelectedItemIndex() == 5);
+    CHECK(c.toneChord->getSelectedItemIndex() == 1);
+    CHECK(c.toneNote->getSelectedItemIndex() == 2);
+    CHECK(raw(proc, voiceId(1, "tonenote")) == 1.0f); // stored values untouched
+    CHECK(raw(proc, voiceId(1, "tuning")) == 0.0f);
+
+    // Unlinked again: the follower's own values and enablement (its own tuning is Free, so disabled).
+    setPlain(proc, voiceId(1, "link"), 0.0f);
+    CHECK(c.toneNote->getSelectedItemIndex() == 1);
+    CHECK_FALSE(c.toneNote->isEnabled());
+    setPlain(proc, voiceId(1, "tuning"), 5.0f);
+    CHECK(c.toneNote->isEnabled());
+    // Linked to a Chord Tone source the selectors stay locked even though the voice's own tuning is Chord Tone.
+    setPlain(proc, voiceId(1, "link"), 1.0f);
+    CHECK_FALSE(c.toneNote->isEnabled());
 }

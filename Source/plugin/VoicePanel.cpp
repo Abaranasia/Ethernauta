@@ -39,13 +39,22 @@ VoicePanel::VoicePanel(juce::AudioProcessorValueTreeState& apvts, int voiceIndex
     addAndMakeVisible(link_);
     setupCaption(*this, linkLabel_, "Link");
 
-    tuning_.addItemList(juce::StringArray{"Free", "12-TET", "Just", "Degree", "Choir"}, 1);
+    tuning_.addItemList(ethernauta::plugin::tuningModeNames(), 1);
     addAndMakeVisible(tuning_);
     for (int i = 0; i < ethernauta::kNumJustDegrees; ++i) {
         const auto& d = ethernauta::kJustTable[i];
         degree_.addItem(juce::String(d.num) + "/" + juce::String(d.den) + " " + d.name, i + 1);
     }
     addAndMakeVisible(degree_);
+    toneChord_.addItemList(ethernauta::plugin::toneChordNames(), 1);
+    addAndMakeVisible(toneChord_);
+    setupCaption(*this, toneChordLabel_, "Chord");
+    toneNote_.addItemList(ethernauta::plugin::toneNoteNames(), 1);
+    addAndMakeVisible(toneNote_);
+    setupCaption(*this, toneNoteLabel_, "Note");
+    // Until the first showLinkSource() call (the editor makes one) the voice is unlinked on its own tuning.
+    toneChord_.setEnabled(false);
+    toneNote_.setEnabled(false);
     octave_.setTextBoxStyle(juce::Slider::TextBoxRight, false, 36, 20);
     addAndMakeVisible(octave_);
     setupCaption(*this, octaveLabel_, "Oct");
@@ -67,6 +76,8 @@ VoicePanel::VoicePanel(juce::AudioProcessorValueTreeState& apvts, int voiceIndex
     pitchAttachment_ = std::make_unique<SliderAttachment>(apvts, parameterId(voiceIndex, VoiceParam::Pitch), pitch_);
     tuningAttachment_ = std::make_unique<ComboAttachment>(apvts, parameterId(voiceIndex, VoiceParam::Tuning), tuning_);
     degreeAttachment_ = std::make_unique<ComboAttachment>(apvts, parameterId(voiceIndex, VoiceParam::Degree), degree_);
+    toneChordAttachment_ = std::make_unique<ComboAttachment>(apvts, parameterId(voiceIndex, VoiceParam::ToneChord), toneChord_);
+    toneNoteAttachment_ = std::make_unique<ComboAttachment>(apvts, parameterId(voiceIndex, VoiceParam::ToneNote), toneNote_);
     octaveAttachment_ = std::make_unique<SliderAttachment>(apvts, parameterId(voiceIndex, VoiceParam::Octave), octave_);
     snapAttachment_ = std::make_unique<SliderAttachment>(apvts, parameterId(voiceIndex, VoiceParam::Snap), snap_);
     linkAttachment_ = std::make_unique<ComboAttachment>(apvts, parameterId(voiceIndex, VoiceParam::Link), link_);
@@ -80,19 +91,26 @@ void VoicePanel::showLinkSource(juce::AudioProcessorValueTreeState& apvts, int s
     for (juce::Component* c : std::initializer_list<juce::Component*>{&waveform_, &tuning_, &degree_, &octave_, &snap_,
                                                                        &gain_, &pitch_})
         c->setEnabled(!locked);
+    // The values this voice plays: the source's while linked, its own otherwise.
+    const int shown = locked ? sourceVoice : voiceIndex_;
+    auto plain = [&apvts, shown](VoiceParam which) {
+        return apvts.getRawParameterValue(parameterId(shown, which))->load();
+    };
+    // Chord and Note matter only in Chord Tone tuning, and never on a follower (its values are display only).
+    const bool toneActive = !locked && juce::roundToInt(plain(VoiceParam::Tuning)) == ethernauta::plugin::kTuningChordToneIndex;
+    toneChord_.setEnabled(toneActive);
+    toneNote_.setEnabled(toneActive);
 
     // While linked show the source's values; on the way back show this voice's own stored values again
     // (the attachments only push changes, so the controls are refreshed here by hand). Otherwise the
     // attachments keep the controls current and nothing is touched.
     if (locked || linkLocked_) {
-        const int shown = locked ? sourceVoice : voiceIndex_;
-        auto plain = [&apvts, shown](VoiceParam which) {
-            return apvts.getRawParameterValue(parameterId(shown, which))->load();
-        };
         // dontSendNotification: the attachments are not told, so nothing is written to any parameter.
         waveform_.setSelectedItemIndex(juce::roundToInt(plain(VoiceParam::Wave)), juce::dontSendNotification);
         tuning_.setSelectedItemIndex(juce::roundToInt(plain(VoiceParam::Tuning)), juce::dontSendNotification);
         degree_.setSelectedItemIndex(juce::roundToInt(plain(VoiceParam::Degree)), juce::dontSendNotification);
+        toneChord_.setSelectedItemIndex(juce::roundToInt(plain(VoiceParam::ToneChord)), juce::dontSendNotification);
+        toneNote_.setSelectedItemIndex(juce::roundToInt(plain(VoiceParam::ToneNote)), juce::dontSendNotification);
         octave_.setValue(static_cast<double>(plain(VoiceParam::Octave)), juce::dontSendNotification);
         snap_.setValue(static_cast<double>(plain(VoiceParam::Snap)), juce::dontSendNotification);
         gain_.setValue(static_cast<double>(plain(VoiceParam::Gain)), juce::dontSendNotification);
@@ -124,6 +142,14 @@ void VoicePanel::resized()
     tuning_.setBounds(area.removeFromTop(26));
     area.removeFromTop(4);
     degree_.setBounds(area.removeFromTop(26));
+    area.removeFromTop(4);
+    auto toneChordRow = area.removeFromTop(26);
+    toneChordLabel_.setBounds(toneChordRow.removeFromLeft(40));
+    toneChord_.setBounds(toneChordRow);
+    area.removeFromTop(4);
+    auto toneNoteRow = area.removeFromTop(26);
+    toneNoteLabel_.setBounds(toneNoteRow.removeFromLeft(40));
+    toneNote_.setBounds(toneNoteRow);
     area.removeFromTop(4);
     auto octaveRow = area.removeFromTop(24);
     octaveLabel_.setBounds(octaveRow.removeFromLeft(30));

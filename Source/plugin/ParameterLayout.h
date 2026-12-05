@@ -2,6 +2,7 @@
 #include <ethernauta/Choir.h>
 #include <ethernauta/DriftLfo.h>
 #include <ethernauta/MasterVolume.h>
+#include <ethernauta/TuningEngine.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include <string>
@@ -31,7 +32,8 @@ inline constexpr float kGainParamMaxDb = 6.0f;
 // 6: master volume (global "master_gain").
 // 7: voice linking (per-voice "link" choice).
 // 8: chord on/off toggles (global "choir1_on" and "choir2_on").
-inline constexpr int kStateSchemaVersion = 8;
+// 9: Chord Tone tuning (extra "Chord Tone" tuning choice, per-voice "tonechord" and "tonenote").
+inline constexpr int kStateSchemaVersion = 9;
 
 // Version hint attached to every parameter. Parameter IDs are stable strings and must never change
 // once shipped (hosts store automation against them).
@@ -44,25 +46,28 @@ inline constexpr int kDriftParameterVersion = 5;
 inline constexpr int kMasterParameterVersion = 6;
 inline constexpr int kLinkParameterVersion = 7;
 inline constexpr int kChoirOnParameterVersion = 8;
+inline constexpr int kToneParameterVersion = 9;
 
-enum class VoiceParam { Wave, Latch, Gain, Pitch, Tuning, Degree, Octave, Snap, Link };
+enum class VoiceParam { Wave, Latch, Gain, Pitch, Tuning, Degree, Octave, Snap, Link, ToneChord, ToneNote };
 
 // Parameter counts. Host automation may address parameters by index, so the layout order is
 // append-only: [wave, latch, gain, pitch] for voices 1..N (the original layout), then
 // [tuning, degree, octave] for voices 1..N, then the global [root], then [snap] for voices 1..N and
 // the global [snap_hysteresis], then the globals [choir1_chord, choir2_chord], then [choir_drift], then
-// [master_gain], then [link] for voices 1..N, then the globals [choir1_on, choir2_on]. New parameters go at the end, never in between, and existing ones are never reordered.
+// [master_gain], then [link] for voices 1..N, then the globals [choir1_on, choir2_on], then [tonechord, tonenote] voice by voice
+// for voices 1..N. New parameters go at the end, never in between, and existing ones are never reordered.
 inline constexpr int kNumBaseVoiceParams = 4;   // wave, latch, gain, pitch
 inline constexpr int kNumTuningVoiceParams = 3; // tuning, degree, octave
 inline constexpr int kNumSnapVoiceParams = 1;   // snap
 inline constexpr int kNumLinkVoiceParams = 1;   // link
-inline constexpr int kNumVoiceParams =
-    kNumBaseVoiceParams + kNumTuningVoiceParams + kNumSnapVoiceParams + kNumLinkVoiceParams;
+inline constexpr int kNumToneVoiceParams = 2;   // tonechord, tonenote
+inline constexpr int kNumVoiceParams = kNumBaseVoiceParams + kNumTuningVoiceParams + kNumSnapVoiceParams
+                                       + kNumLinkVoiceParams + kNumToneVoiceParams;
 inline constexpr int kNumGlobalParams = 8;      // root, snap_hysteresis, choir1_chord, choir2_chord, choir_drift, master_gain, choir1_on, choir2_on
 inline constexpr int kTotalParams = kNumVoices * kNumVoiceParams + kNumGlobalParams;
 
 // Stable parameter ID for a zero-based voice index: "v1_wave", "v1_latch", "v1_gain", "v1_pitch",
-// "v1_tuning", "v1_degree", "v1_octave", "v1_snap", "v1_link", ...
+// "v1_tuning", "v1_degree", "v1_octave", "v1_snap", "v1_link", "v1_tonechord", "v1_tonenote", ...
 std::string parameterId(int voiceIndex, VoiceParam which);
 
 // Global tuning root (MIDI note, whole notes, same range as the voice pitch).
@@ -126,6 +131,33 @@ inline juce::StringArray choirChordNames()
     return names;
 }
 
+// Chord Tone tuning (the last "v{n}_tuning" choice, index kTuningChordToneIndex): a free voice plays one note
+// of a chord, shifted by its octave. "v{n}_tonechord" picks the choir (Chord 1 or Chord 2, default Chord 1) and
+// "v{n}_tonenote" the note (Note 1 = the root, default, up to Note 4). A note past the chord's size resolves to
+// the root. The voice follows the choir's current chord type live and keeps following it when that choir is off.
+inline constexpr int kTuningChordToneIndex = static_cast<int>(ethernauta::TuningMode::ChordTone);
+inline constexpr int kNumToneChordChoices = kNumChoirs;
+inline constexpr int kNumToneNoteChoices = ethernauta::kMaxChoirSize;
+inline juce::StringArray toneChordNames()
+{
+    juce::StringArray names;
+    for (int c = 1; c <= kNumToneChordChoices; ++c) names.add("Chord " + juce::String(c));
+    return names;
+}
+inline juce::StringArray toneNoteNames()
+{
+    juce::StringArray names;
+    for (int n = 1; n <= kNumToneNoteChoices; ++n) names.add("Note " + juce::String(n));
+    return names;
+}
+
+// Display names of the per-voice tuning modes, in ethernauta::TuningMode order (append-only; shared by the
+// parameter layout and the voice panel).
+inline juce::StringArray tuningModeNames()
+{
+    return juce::StringArray{"Free", "12-TET", "Just", "Degree", "Choir", "Chord Tone"};
+}
+
 // UI/automation range of the pitch parameter (MIDI notes); the core accepts a wider range.
 inline constexpr float kPitchMinNote = 12.0f;
 inline constexpr float kPitchMaxNote = 96.0f;
@@ -151,6 +183,9 @@ void addLinkParameters(juce::AudioProcessorValueTreeState::ParameterLayout& layo
 
 // Appends the two chord on/off toggles (after the voice links, so no earlier index moves).
 void addChoirOnParameters(juce::AudioProcessorValueTreeState::ParameterLayout& layout);
+
+// Appends the Chord Tone choices of every voice (after the chord toggles, so no earlier index moves).
+void addToneParameters(juce::AudioProcessorValueTreeState::ParameterLayout& layout);
 
 // Appends the original four parameters of one voice (wave, latch, gain, pitch).
 void addVoiceBaseParameters(juce::AudioProcessorValueTreeState::ParameterLayout& layout, int voiceIndex);

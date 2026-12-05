@@ -17,8 +17,18 @@ Settings distinctSettings()
     Settings s{};
     for (int i = 0; i < kN; ++i) {
         const float f = static_cast<float>(i);
-        s[static_cast<std::size_t>(i)] =
-            LinkedVoiceSettings{f, f + 0.5f, -10.0f - f, 40.0f + f, f + 1.0f, f - 3.0f, 0.1f * f, i % 2 == 0};
+        auto& v = s[static_cast<std::size_t>(i)];
+        v = LinkedVoiceSettings{};
+        v.wave = f;
+        v.gain = f + 0.5f;
+        v.pitch = -10.0f - f;
+        v.tuning = 40.0f + f;
+        v.degree = f + 1.0f;
+        v.octave = f - 3.0f;
+        v.snap = 0.1f * f;
+        v.toneChord = static_cast<float>(i % 2);
+        v.toneNote = static_cast<float>(i % 4);
+        v.latch = i % 2 == 0;
     }
     return s;
 }
@@ -26,7 +36,8 @@ Settings distinctSettings()
 bool sameLinkedValues(const LinkedVoiceSettings& a, const LinkedVoiceSettings& b)
 {
     return a.wave == b.wave && a.gain == b.gain && a.pitch == b.pitch && a.tuning == b.tuning
-           && a.degree == b.degree && a.octave == b.octave && a.snap == b.snap;
+           && a.degree == b.degree && a.octave == b.octave && a.snap == b.snap && a.toneChord == b.toneChord
+           && a.toneNote == b.toneNote;
 }
 } // namespace
 
@@ -139,4 +150,22 @@ TEST_CASE("resolveLinkedSettings: the inputs are never modified", "[link]")
     (void)resolveLinkedSettings(1, links.data(), copy.data(), kN);
     for (int i = 0; i < kN; ++i)
         CHECK(sameLinkedValues(copy[static_cast<std::size_t>(i)], own[static_cast<std::size_t>(i)]));
+}
+
+TEST_CASE("resolveLinkedSettings: a follower copies the chord tone choir and note too", "[link][tone]")
+{
+    Settings own = distinctSettings();
+    own[0].tuning = 5.0f; // Chord Tone
+    own[0].toneChord = 1.0f;
+    own[0].toneNote = 2.0f;
+    own[1].toneChord = 0.0f;
+    own[1].toneNote = 0.0f;
+    Links links{};
+    links[1] = 1;
+    const auto r = resolveLinkedSettings(1, links.data(), own.data(), kN);
+    CHECK(r.tuning == 5.0f);
+    CHECK(r.toneChord == 1.0f);
+    CHECK(r.toneNote == 2.0f);
+    // Unlinked voices keep their own chord tone values.
+    CHECK(resolveLinkedSettings(3, links.data(), own.data(), kN).toneNote == own[3].toneNote);
 }

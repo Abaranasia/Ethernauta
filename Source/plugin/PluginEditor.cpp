@@ -90,7 +90,7 @@ std::vector<juce::String> EthernautaEditor::watchedParameterIds()
     for (int i = 0; i < kNumPanels; ++i)
         for (const auto which : {VoiceParam::Latch, VoiceParam::Wave, VoiceParam::Gain, VoiceParam::Pitch,
                                  VoiceParam::Tuning, VoiceParam::Degree, VoiceParam::Octave, VoiceParam::Snap,
-                                 VoiceParam::Link})
+                                 VoiceParam::Link, VoiceParam::ToneChord, VoiceParam::ToneNote})
             ids.emplace_back(ethernauta::plugin::parameterId(i, which));
     return ids;
 }

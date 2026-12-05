@@ -993,3 +993,181 @@ TEST_CASE("Linked output is identical for every block size", "[plugin][audio][li
     REQUIRE(rms(results[0].left, 4096) > 0.01);
     for (std::size_t i = 1; i < results.size(); ++i) REQUIRE(bitEqual(results[i].left, results[0].left));
 }
+
+// ---- Chord Tone wiring --------------------------------------------------------------------------------
+
+namespace {
+constexpr float kChordToneMode = 5.0f;
+
+// Voice `v` as a Chord Tone voice on `chordChoice` (0 = choir 1, 1 = choir 2) and `note` (0 = root).
+void makeChordTone(EthernautaAudioProcessor& p, int v, int chordChoice, int note, int octave = 0)
+{
+    setPlain(p, voiceId(v, "tuning"), kChordToneMode);
+    setPlain(p, voiceId(v, "tonechord"), static_cast<float>(chordChoice));
+    setPlain(p, voiceId(v, "tonenote"), static_cast<float>(note));
+    setPlain(p, voiceId(v, "octave"), static_cast<float>(octave));
+    setPlain(p, voiceId(v, "pitch"), 80.0f); // must be ignored in Chord Tone mode
+}
+} // namespace
+
+TEST_CASE("A free voice follows choir 1 note 2 and choir 2 note 3, shifted by octaves",
+          "[plugin][audio][tone]")
+{
+    constexpr double sr = 48000.0;
+    const double root = midiNoteToHz(45.0);
+    // Choir 1 = Minor (1, 6/5, 3/2); choir 2 = Dom7 (1, 5/4, 3/2, 7/4).
+    struct Case {
+        int chordChoice, note, octave;
+        double ratio;
+    };
+    const Case cases[] = {{0, 1, 0, 6.0 / 5.0}, {0, 1, 1, 12.0 / 5.0}, {1, 2, -1, 3.0 / 4.0},
+                          {1, 2, 0, 3.0 / 2.0}, {1, 3, 2, 7.0},         {0, 0, 0, 1.0}};
+    for (const auto& c : cases) {
+        for (const int v : {0, 3, 5}) { // any voice number: the slot of a free voice is irrelevant
+            EthernautaAudioProcessor p;
+            setPlain(p, "root", 45.0f);
+            setPlain(p, ep::kChoir1ChordParamId, 1.0f);
+            setPlain(p, ep::kChoir2ChordParamId, 8.0f);
+            makeChordTone(p, v, c.chordChoice, c.note, c.octave);
+            const double hz = measureVoice(p, v, sr);
+            INFO("voice " << v + 1 << " chord " << c.chordChoice + 1 << " note " << c.note + 1 << " octave " << c.octave
+                          << " measured " << hz);
+            CHECK(hz == Catch::Approx(root * c.ratio).epsilon(1e-3));
+        }
+    }
+}
+
+TEST_CASE("A Chord Tone voice retunes when its chord's type changes", "[plugin][audio][tone]")
+{
+    constexpr double sr = 48000.0;
+    EthernautaAudioProcessor p;
+    setPlain(p, "root", 45.0f);
+    setPlain(p, ep::kChoir1ChordParamId, 0.0f); // Major: 5/4
+    makeChordTone(p, 4, 0, 1);
+    latch(p, 4);
+    prepare(p, sr, 512);
+    const auto before = render(p, 48000, 512);
+    CHECK(estimateFrequencyHz(before.left, sr, 4800) == Catch::Approx(midiNoteToHz(45.0) * 5.0 / 4.0).epsilon(1e-3));
+
+    setPlain(p, ep::kChoir1ChordParamId, 1.0f); // Minor: 6/5, reached by the usual glide
+    const auto after = render(p, 48000, 512);
+    CHECK(estimateFrequencyHz(after.left, sr, 24000) == Catch::Approx(midiNoteToHz(45.0) * 6.0 / 5.0).epsilon(1e-3));
+}
+
+TEST_CASE("A Chord Tone voice keeps sounding its chord note when that chord is switched off",
+          "[plugin][audio][tone][choir][toggle]")
+{
+    constexpr double sr = 48000.0;
+    for (const bool choir1Off : {false, true}) {
+        EthernautaAudioProcessor p;
+        setPlain(p, "root", 45.0f);
+        setPlain(p, ep::kChoir1ChordParamId, 0.0f);
+        setPlain(p, "choir1_on", choir1Off ? 0.0f : 1.0f);
+        setPlain(p, "choir2_on", 0.0f);
+        makeChordTone(p, 5, 0, 2); // note 3 of choir 1 = 3/2
+        const double hz = measureVoice(p, 5, sr);
+        INFO("choir 1 off: " << choir1Off << " measured " << hz);
+        CHECK(hz == Catch::Approx(midiNoteToHz(45.0) * 1.5).epsilon(1e-3));
+    }
+    // And it is audible, not just correctly pitched.
+    EthernautaAudioProcessor p;
+    setPlain(p, "choir1_on", 0.0f);
+    makeChordTone(p, 0, 0, 1);
+    latch(p, 0);
+    prepare(p, sr, 512);
+    CHECK(rms(render(p, 24000, 512).left, 12000) > 0.01);
+}
+
+TEST_CASE("A note beyond a triad's size resolves to the root", "[plugin][audio][tone]")
+{
+    EthernautaAudioProcessor p;
+    setPlain(p, "root", 45.0f);
+    setPlain(p, ep::kChoir1ChordParamId, 0.0f); // Major, 3 notes
+    makeChordTone(p, 2, 0, 3);                  // Note 4
+    CHECK(measureVoice(p, 2, 48000.0) == Catch::Approx(midiNoteToHz(45.0)).epsilon(1e-3));
+}
+
+TEST_CASE("Chord Tone voices do not drift", "[plugin][audio][tone][drift]")
+{
+    auto renderTone = [](float driftCents) {
+        EthernautaAudioProcessor p;
+        setPlain(p, "choir_drift", driftCents);
+        makeChordTone(p, 1, 0, 1);
+        latch(p, 1);
+        prepare(p, 48000.0, 512);
+        return render(p, 48000, 512);
+    };
+    const auto off = renderTone(0.0f);
+    const auto on = renderTone(6.0f);
+    REQUIRE(rms(off.left, 12000) > 0.01);
+    CHECK(bitEqual(on.left, off.left));
+}
+
+TEST_CASE("A Chord Tone voice does not take part in the chord slots and leaves Choir voices alone",
+          "[plugin][audio][tone][choir]")
+{
+    constexpr double sr = 48000.0;
+    const double root = midiNoteToHz(45.0);
+    // Voice 2 (a slot of choir 1, member 1 = 5/4) is a Chord Tone voice on the root; voice 3 stays a Choir voice.
+    EthernautaAudioProcessor p;
+    setPlain(p, "root", 45.0f);
+    setPlain(p, voiceId(2, "tuning"), 4.0f);
+    makeChordTone(p, 1, 0, 0);
+    CHECK(measureVoice(p, 1, sr) == Catch::Approx(root).epsilon(1e-3));
+    EthernautaAudioProcessor q;
+    setPlain(q, "root", 45.0f);
+    setPlain(q, voiceId(2, "tuning"), 4.0f);
+    makeChordTone(q, 1, 0, 0);
+    CHECK(measureVoice(q, 2, sr) == Catch::Approx(root * 1.5).epsilon(1e-3)); // positional slot, unchanged
+}
+
+TEST_CASE("A follower of a Chord Tone voice plays the same note as its source", "[plugin][audio][tone][link]")
+{
+    for (const int block : {7, 512}) {
+        // Reference: voice 2 is the Chord Tone voice on its own (choir 2, note 3, octave +1), nothing linked.
+        EthernautaAudioProcessor ref;
+        setPlain(ref, ep::kChoir2ChordParamId, 8.0f); // Dom7
+        makeChordTone(ref, 1, 1, 2, 1);
+        latch(ref, 1);
+        prepare(ref, 48000.0, block);
+        const auto expected = render(ref, 24000, block);
+        REQUIRE(rms(expected.left, 12000) > 0.01);
+
+        // Linked: voice 2 has its own Free setup and a different chord/note stored but follows voice 1.
+        EthernautaAudioProcessor p;
+        setPlain(p, ep::kChoir2ChordParamId, 8.0f);
+        makeChordTone(p, 0, 1, 2, 1);
+        setPlain(p, voiceId(1, "tuning"), 0.0f);
+        setPlain(p, voiceId(1, "tonechord"), 0.0f);
+        setPlain(p, voiceId(1, "tonenote"), 3.0f);
+        setPlain(p, voiceId(1, "link"), 1.0f);
+        latch(p, 1);
+        prepare(p, 48000.0, block);
+        const auto out = render(p, 24000, block);
+        INFO("block " << block);
+        // The source voice's waveform/gain differ from nothing here: both use the default setup, so the
+        // follower is bit-identical to the reference if (and only if) it copies tuning, chord and note.
+        CHECK(bitEqual(out.left, expected.left));
+
+        // Measured frequency too: Dom7 note 3 = 3/2, octave +1.
+        EthernautaAudioProcessor m;
+        setPlain(m, ep::kChoir2ChordParamId, 8.0f);
+        makeChordTone(m, 0, 1, 2, 1);
+        setPlain(m, voiceId(1, "link"), 1.0f);
+        CHECK(measureVoice(m, 1, 48000.0) == Catch::Approx(midiNoteToHz(45.0) * 3.0).epsilon(1e-3));
+    }
+}
+
+TEST_CASE("Chord Tone output is identical for every block size", "[plugin][audio][tone][determinism]")
+{
+    std::vector<Rendered> results;
+    for (const int block : kBlocks) {
+        EthernautaAudioProcessor p;
+        setPlain(p, ep::kChoir1ChordParamId, 6.0f);
+        makeChordTone(p, 3, 0, 3, -1);
+        latch(p, 3);
+        prepare(p, 48000.0, block);
+        results.push_back(render(p, 20000, block));
+    }
+    for (std::size_t i = 1; i < results.size(); ++i) REQUIRE(bitEqual(results[i].left, results[0].left));
+}
