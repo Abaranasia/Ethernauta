@@ -55,6 +55,7 @@ private:
         std::atomic<float>* degree = nullptr;
         std::atomic<float>* octave = nullptr;
         std::atomic<float>* snap = nullptr;
+        std::atomic<float>* link = nullptr;
     };
 
     // Presets saved before schema 2 know nothing about tuning: put those parameters at their defaults.
@@ -67,6 +68,8 @@ private:
     void resetDriftParametersToDefaults();
     // And for the master volume, unknown to presets saved before schema 6.
     void resetMasterParameterToDefault();
+    // And for the voice links, unknown to presets saved before schema 7 (every voice unlinked).
+    void resetLinkParametersToDefaults();
 
     juce::AudioProcessorValueTreeState apvts_;
     std::array<VoiceParamPointers, ethernauta::plugin::kNumVoices> params_{};

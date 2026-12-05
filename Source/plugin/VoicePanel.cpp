@@ -16,7 +16,7 @@ void setupCaption(juce::Component& parent, juce::Label& label, const juce::Strin
 }
 } // namespace
 
-VoicePanel::VoicePanel(juce::AudioProcessorValueTreeState& apvts, int voiceIndex)
+VoicePanel::VoicePanel(juce::AudioProcessorValueTreeState& apvts, int voiceIndex) : voiceIndex_(voiceIndex)
 {
     using ethernauta::plugin::parameterId;
     using ethernauta::plugin::VoiceParam;
@@ -32,7 +32,14 @@ VoicePanel::VoicePanel(juce::AudioProcessorValueTreeState& apvts, int voiceIndex
     addAndMakeVisible(waveform_);
     addAndMakeVisible(latch_);
 
-    tuning_.addItemList(juce::StringArray{"Free", "12-TET", "Just", "Degree"}, 1);
+    // Link selector: item IDs are 1-based, so item k+1 is "follow voice k" and the voice's own entry is
+    // greyed out (a self-selection would be ignored anyway; it stays in the list so the choice list is stable).
+    link_.addItemList(ethernauta::plugin::voiceLinkNames(), 1);
+    link_.setItemEnabled(voiceIndex + 2, false);
+    addAndMakeVisible(link_);
+    setupCaption(*this, linkLabel_, "Link");
+
+    tuning_.addItemList(juce::StringArray{"Free", "12-TET", "Just", "Degree", "Choir"}, 1);
     addAndMakeVisible(tuning_);
     for (int i = 0; i < ethernauta::kNumJustDegrees; ++i) {
         const auto& d = ethernauta::kJustTable[i];
@@ -62,6 +69,36 @@ VoicePanel::VoicePanel(juce::AudioProcessorValueTreeState& apvts, int voiceIndex
     degreeAttachment_ = std::make_unique<ComboAttachment>(apvts, parameterId(voiceIndex, VoiceParam::Degree), degree_);
     octaveAttachment_ = std::make_unique<SliderAttachment>(apvts, parameterId(voiceIndex, VoiceParam::Octave), octave_);
     snapAttachment_ = std::make_unique<SliderAttachment>(apvts, parameterId(voiceIndex, VoiceParam::Snap), snap_);
+    linkAttachment_ = std::make_unique<ComboAttachment>(apvts, parameterId(voiceIndex, VoiceParam::Link), link_);
+}
+
+void VoicePanel::showLinkSource(juce::AudioProcessorValueTreeState& apvts, int sourceVoice)
+{
+    using ethernauta::plugin::parameterId;
+    using ethernauta::plugin::VoiceParam;
+    const bool locked = sourceVoice >= 0;
+    for (juce::Component* c : std::initializer_list<juce::Component*>{&waveform_, &tuning_, &degree_, &octave_, &snap_,
+                                                                       &gain_, &pitch_})
+        c->setEnabled(!locked);
+
+    // While linked show the source's values; on the way back show this voice's own stored values again
+    // (the attachments only push changes, so the controls are refreshed here by hand). Otherwise the
+    // attachments keep the controls current and nothing is touched.
+    if (locked || linkLocked_) {
+        const int shown = locked ? sourceVoice : voiceIndex_;
+        auto plain = [&apvts, shown](VoiceParam which) {
+            return apvts.getRawParameterValue(parameterId(shown, which))->load();
+        };
+        // dontSendNotification: the attachments are not told, so nothing is written to any parameter.
+        waveform_.setSelectedItemIndex(juce::roundToInt(plain(VoiceParam::Wave)), juce::dontSendNotification);
+        tuning_.setSelectedItemIndex(juce::roundToInt(plain(VoiceParam::Tuning)), juce::dontSendNotification);
+        degree_.setSelectedItemIndex(juce::roundToInt(plain(VoiceParam::Degree)), juce::dontSendNotification);
+        octave_.setValue(static_cast<double>(plain(VoiceParam::Octave)), juce::dontSendNotification);
+        snap_.setValue(static_cast<double>(plain(VoiceParam::Snap)), juce::dontSendNotification);
+        gain_.setValue(static_cast<double>(plain(VoiceParam::Gain)), juce::dontSendNotification);
+        pitch_.setValue(static_cast<double>(plain(VoiceParam::Pitch)), juce::dontSendNotification);
+    }
+    linkLocked_ = locked;
 }
 
 void VoicePanel::paint(juce::Graphics& g)
@@ -78,6 +115,10 @@ void VoicePanel::resized()
     waveform_.setBounds(area.removeFromTop(26));
     area.removeFromTop(6);
     latch_.setBounds(area.removeFromTop(28));
+    area.removeFromTop(4);
+    auto linkRow = area.removeFromTop(26);
+    linkLabel_.setBounds(linkRow.removeFromLeft(36));
+    link_.setBounds(linkRow);
     area.removeFromTop(8);
 
     tuning_.setBounds(area.removeFromTop(26));

@@ -10,7 +10,15 @@ public:
     void paint(juce::Graphics&) override;
     void resized() override;
 
+    // Shows this voice as linked to `sourceVoice` (zero-based) or unlinked (-1). While linked, the controls the
+    // link copies (waveform, tuning, degree, octave, snap, gain, pitch) are disabled and display the source's
+    // values; the latch and the link selector stay editable. This only changes what is displayed: it never
+    // writes a parameter, so the voice's own stored values come back when the link is removed.
+    void showLinkSource(juce::AudioProcessorValueTreeState& apvts, int sourceVoice);
+
 private:
+    int voiceIndex_ = 0;
+    bool linkLocked_ = false;
     using ComboAttachment = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
     using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;
     using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
@@ -29,6 +37,9 @@ private:
     juce::Label snapLabel_;
     juce::Slider gain_{juce::Slider::LinearVertical, juce::Slider::TextBoxBelow};
     juce::Slider pitch_{juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow};
+    // Which voice this one follows (None, V1..V6). Selecting the voice itself counts as None.
+    juce::ComboBox link_;
+    juce::Label linkLabel_;
     juce::Label gainLabel_;
     juce::Label pitchLabel_;
 
@@ -41,6 +52,7 @@ private:
     std::unique_ptr<SliderAttachment> snapAttachment_;
     std::unique_ptr<SliderAttachment> gainAttachment_;
     std::unique_ptr<SliderAttachment> pitchAttachment_;
+    std::unique_ptr<ComboAttachment> linkAttachment_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(VoicePanel)
 };

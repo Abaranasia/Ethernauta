@@ -690,3 +690,153 @@ TEST_CASE("Latch All renders the same signal as latching each voice by hand", "[
     REQUIRE(rms(outA.left, 6000) > 0.01);
     CHECK(bitEqual(outA.left, outB.left));
 }
+
+namespace {
+struct VoiceSetup {
+    float wave = 0.0f, gain = -12.0f, pitch = 57.0f, tuning = 0.0f, degree = 0.0f, octave = 0.0f, snap = 1.0f;
+};
+
+void configureVoice(EthernautaAudioProcessor& p, int v, const VoiceSetup& s)
+{
+    setPlain(p, voiceId(v, "wave"), s.wave);
+    setPlain(p, voiceId(v, "gain"), s.gain);
+    setPlain(p, voiceId(v, "pitch"), s.pitch);
+    setPlain(p, voiceId(v, "tuning"), s.tuning);
+    setPlain(p, voiceId(v, "degree"), s.degree);
+    setPlain(p, voiceId(v, "octave"), s.octave);
+    setPlain(p, voiceId(v, "snap"), s.snap);
+}
+
+// Every linked value differs from the follower's own setup below.
+const VoiceSetup kSourceSetup{2.0f, -6.0f, 64.3f, 2.0f, 0.0f, 1.0f, 0.5f}; // square, Just tuning, octave +1
+const VoiceSetup kFollowerOwnSetup{1.0f, -18.0f, 52.0f, 0.0f, 3.0f, -1.0f, 1.0f};
+} // namespace
+
+TEST_CASE("A linked follower renders exactly like its source's linked values with its own latch",
+          "[plugin][audio][link]")
+{
+    for (const int block : {7, 512}) {
+        // Reference: voice 2 plays the source's setup on its own, no link involved.
+        EthernautaAudioProcessor ref;
+        configureVoice(ref, 1, kSourceSetup);
+        latch(ref, 1);
+        prepare(ref, 48000.0, block);
+        const auto expected = render(ref, 24000, block);
+        REQUIRE(rms(expected.left, 12000) > 0.01);
+
+        // Linked: voice 2 has other stored values but follows voice 1; voice 1 itself is silent (unlatched).
+        EthernautaAudioProcessor p;
+        configureVoice(p, 0, kSourceSetup);
+        configureVoice(p, 1, kFollowerOwnSetup);
+        setPlain(p, voiceId(1, "link"), 1.0f); // V1
+        latch(p, 1);
+        prepare(p, 48000.0, block);
+        const auto out = render(p, 24000, block);
+        INFO("block " << block);
+        CHECK(bitEqual(out.left, expected.left));
+        CHECK(bitEqual(out.right, expected.right));
+    }
+}
+
+TEST_CASE("A follower keeps its own latch: the source's latch neither starts nor stops it",
+          "[plugin][audio][link]")
+{
+    // Source latched, follower not: only the source sounds, the follower stays exactly silent when alone.
+    EthernautaAudioProcessor a;
+    configureVoice(a, 0, kSourceSetup);
+    setPlain(a, voiceId(1, "link"), 1.0f);
+    latch(a, 0);
+    EthernautaAudioProcessor onlySource;
+    configureVoice(onlySource, 0, kSourceSetup);
+    latch(onlySource, 0);
+    prepare(a, 48000.0, 256);
+    prepare(onlySource, 48000.0, 256);
+    CHECK(bitEqual(render(a, 12000, 256).left, render(onlySource, 12000, 256).left));
+
+    // Follower latched, source not: the follower sounds with the source's values.
+    EthernautaAudioProcessor b;
+    configureVoice(b, 0, kSourceSetup);
+    setPlain(b, voiceId(1, "link"), 1.0f);
+    latch(b, 1);
+    prepare(b, 48000.0, 256);
+    CHECK(rms(render(b, 12000, 256).left, 6000) > 0.01);
+}
+
+TEST_CASE("Linking never writes the follower's stored parameters and unlinking restores its own sound",
+          "[plugin][audio][link]")
+{
+    EthernautaAudioProcessor p;
+    configureVoice(p, 0, kSourceSetup);
+    configureVoice(p, 1, kFollowerOwnSetup);
+    latch(p, 1);
+    prepare(p, 48000.0, 512);
+
+    setPlain(p, voiceId(1, "link"), 1.0f);
+    render(p, 24000, 512);
+    // The stored values of the follower are untouched while it is linked.
+    CHECK(raw(p, voiceId(1, "wave")) == kFollowerOwnSetup.wave);
+    CHECK(raw(p, voiceId(1, "gain")) == Catch::Approx(kFollowerOwnSetup.gain));
+    CHECK(raw(p, voiceId(1, "pitch")) == Catch::Approx(kFollowerOwnSetup.pitch));
+    CHECK(raw(p, voiceId(1, "tuning")) == kFollowerOwnSetup.tuning);
+    CHECK(raw(p, voiceId(1, "degree")) == kFollowerOwnSetup.degree);
+    CHECK(raw(p, voiceId(1, "octave")) == kFollowerOwnSetup.octave);
+    CHECK(raw(p, voiceId(1, "snap")) == Catch::Approx(kFollowerOwnSetup.snap));
+
+    // Back to None: after the glide and waveform crossfade settle, the voice plays its own setup again.
+    setPlain(p, voiceId(1, "link"), 0.0f);
+    render(p, 24000, 512);
+    const auto unlinked = render(p, 24000, 512);
+
+    EthernautaAudioProcessor own;
+    configureVoice(own, 1, kFollowerOwnSetup);
+    latch(own, 1);
+    prepare(own, 48000.0, 512);
+    render(own, 24000, 512);
+    const auto expected = render(own, 24000, 512);
+    CHECK(estimateFrequencyHz(unlinked.left, 48000.0) == Catch::Approx(estimateFrequencyHz(expected.left, 48000.0)).epsilon(1e-3));
+    CHECK(rms(unlinked.left) == Catch::Approx(rms(expected.left)).epsilon(1e-2));
+    CHECK(crestFactor(unlinked.left) == Catch::Approx(crestFactor(expected.left)).epsilon(1e-2));
+}
+
+TEST_CASE("An ignored link (self or chained) leaves the voice on its own values", "[plugin][audio][link]")
+{
+    auto renderOwn = [](int selfLinkVoice, bool chain) {
+        EthernautaAudioProcessor p;
+        configureVoice(p, 1, kFollowerOwnSetup);
+        configureVoice(p, 0, kSourceSetup);
+        latch(p, 1);
+        if (selfLinkVoice >= 0) setPlain(p, voiceId(selfLinkVoice, "link"), static_cast<float>(selfLinkVoice + 1));
+        if (chain) {
+            setPlain(p, voiceId(1, "link"), 1.0f); // voice 2 follows voice 1 ...
+            setPlain(p, voiceId(0, "link"), 3.0f); // ... which follows voice 3: the chain is ignored
+        }
+        prepare(p, 48000.0, 512);
+        return render(p, 12000, 512);
+    };
+    EthernautaAudioProcessor base;
+    configureVoice(base, 1, kFollowerOwnSetup);
+    configureVoice(base, 0, kSourceSetup);
+    latch(base, 1);
+    prepare(base, 48000.0, 512);
+    const auto expected = render(base, 12000, 512);
+    REQUIRE(rms(expected.left, 6000) > 0.01);
+    CHECK(bitEqual(renderOwn(1, false).left, expected.left)); // voice 2 selects V2
+    CHECK(bitEqual(renderOwn(-1, true).left, expected.left)); // voice 2 -> voice 1 -> voice 3
+}
+
+TEST_CASE("Linked output is identical for every block size", "[plugin][audio][link][determinism]")
+{
+    std::vector<Rendered> results;
+    for (const int block : kBlocks) {
+        EthernautaAudioProcessor p;
+        configureVoice(p, 0, kSourceSetup);
+        configureVoice(p, 1, kFollowerOwnSetup);
+        setPlain(p, voiceId(1, "link"), 1.0f);
+        latch(p, 0);
+        latch(p, 1);
+        prepare(p, 48000.0, block);
+        results.push_back(render(p, 8192, block));
+    }
+    REQUIRE(rms(results[0].left, 4096) > 0.01);
+    for (std::size_t i = 1; i < results.size(); ++i) REQUIRE(bitEqual(results[i].left, results[0].left));
+}

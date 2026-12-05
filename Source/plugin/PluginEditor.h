@@ -3,6 +3,7 @@
 
 #include <array>
 #include <memory>
+#include <vector>
 
 #include "ParameterLayout.h"
 #include "PluginProcessor.h"
@@ -21,7 +22,7 @@ public:
 private:
     static constexpr int kNumPanels = ethernauta::plugin::kNumVoices;
     static constexpr int kPanelWidth = 160;
-    static constexpr int kPanelHeight = 500;
+    static constexpr int kPanelHeight = 530; // grew by the link row
     static constexpr int kTopBarHeight = 40;
     static constexpr int kChoirBarHeight = 34; // second row: one chord selector per choir
     static constexpr int kMasterBarHeight = 34; // third row: Latch All button and master volume
@@ -30,13 +31,18 @@ private:
     using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
     using ComboAttachment = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
 
-    // Parameter listener: any of the six latch parameters moved (UI, automation or a state load), on
+    // Parameter listener: any of the six latch parameters, or any parameter a link can copy or select, moved (UI, automation or a state load), on
     // whatever thread. On the message thread the button is refreshed at once; from any other thread the
     // refresh is deferred to the message thread (AsyncUpdater, which is safe to trigger from anywhere).
     void parameterChanged(const juce::String& parameterID, float newValue) override;
-    void handleAsyncUpdate() override { refreshLatchAllButton(); }
+    void handleAsyncUpdate() override;
     // Reads the latch parameters: "Unlatch All" when every voice is latched, "Latch All" otherwise.
     void refreshLatchAllButton();
+    // Resolves every voice's link from the stored link choices and tells each panel whether to lock and
+    // show its source's values. Display only: it never writes a parameter.
+    void refreshLinks();
+    // Every parameter id the listener watches (the six latches and all link-related ones).
+    static std::vector<juce::String> watchedParameterIds();
 
     EthernautaAudioProcessor& processor_;
 

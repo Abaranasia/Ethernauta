@@ -44,6 +44,7 @@ TEST_CASE("State round-trips every parameter of every voice", "[plugin][state]")
     setPlain(a, "choir2_chord", 3.0f);
     setPlain(a, "choir_drift", 4.5f);
     setPlain(a, "master_gain", -12.5f);
+    for (int v = 0; v < ep::kNumVoices; ++v) setPlain(a, voiceId(v, "link"), static_cast<float>(v + 1));
     setPlain(a, voiceId(5, "tuning"), 4.0f); // the appended Choir mode round-trips too
     // The test must not pass vacuously: the non-default values really are in place.
     for (const auto& id : allExpectedIds(ep::kNumVoices)) {
@@ -138,14 +139,14 @@ TEST_CASE("State saved by schema 1 (before the tuning engine) loads with tuning 
         CHECK(raw(p, voiceId(v, "pitch")) == Catch::Approx(40.0f + static_cast<float>(v)));
     }
     CHECK(static_cast<int>(p.getValueTreeState().state.getProperty("schemaVersion", -1)) == ep::kStateSchemaVersion);
-    CHECK(ep::kStateSchemaVersion == 6);
+    CHECK(ep::kStateSchemaVersion == 7);
 
     // Re-saving writes the new schema.
     juce::MemoryBlock again;
     p.getStateInformation(again);
     const auto saved = juce::AudioProcessor::getXmlFromBinary(again.getData(), static_cast<int>(again.getSize()));
     REQUIRE(saved != nullptr);
-    CHECK(saved->getIntAttribute("schemaVersion", -1) == 6);
+    CHECK(saved->getIntAttribute("schemaVersion", -1) == 7);
 }
 
 TEST_CASE("State saved before the snap controls (schema 2) loads with snap defaults", "[plugin][state][migration]")
@@ -222,7 +223,7 @@ TEST_CASE("State saved before choir tuning (schema 3) loads with choir defaults"
         }
         CHECK(raw(*p, "snap_hysteresis") == Catch::Approx(12.0f));
         CHECK(raw(*p, "root") == Catch::Approx(50.0f));
-        CHECK(static_cast<int>(p->getValueTreeState().state.getProperty("schemaVersion", -1)) == 6);
+        CHECK(static_cast<int>(p->getValueTreeState().state.getProperty("schemaVersion", -1)) == 7);
     }
 }
 
@@ -262,7 +263,7 @@ TEST_CASE("State saved before choir drift (schema 4) loads with drift off", "[pl
         }
         CHECK(raw(*p, "root") == Catch::Approx(50.0f));
         CHECK(raw(*p, "master_gain") == 0.0f);
-        CHECK(static_cast<int>(p->getValueTreeState().state.getProperty("schemaVersion", -1)) == 6);
+        CHECK(static_cast<int>(p->getValueTreeState().state.getProperty("schemaVersion", -1)) == 7);
     }
 }
 
@@ -298,8 +299,54 @@ TEST_CASE("State saved before the master volume (schema 5) loads with master at 
         CHECK(p->allVoicesLatched());
         for (int v = 0; v < ep::kNumVoices; ++v)
             CHECK(raw(*p, voiceId(v, "gain")) == Catch::Approx(-9.0f - static_cast<float>(v)));
-        CHECK(static_cast<int>(p->getValueTreeState().state.getProperty("schemaVersion", -1)) == 6);
+        CHECK(static_cast<int>(p->getValueTreeState().state.getProperty("schemaVersion", -1)) == 7);
     }
+}
+
+TEST_CASE("State saved before voice linking (schema 6) loads with every link at None",
+          "[plugin][state][migration][link]")
+{
+    // Build the XML exactly as schema 6 wrote it: version 6, master volume present, no link parameters.
+    juce::XmlElement xml("EthernautaState");
+    xml.setAttribute("schemaVersion", 6);
+    auto add = [&xml](const std::string& id, double value) {
+        auto* e = xml.createNewChildElement("PARAM");
+        e->setAttribute("id", juce::String(id));
+        e->setAttribute("value", value);
+    };
+    for (int v = 0; v < ep::kNumVoices; ++v) {
+        add(voiceId(v, "gain"), -9.0 - v);
+        add(voiceId(v, "latch"), 1.0);
+    }
+    add("master_gain", -6.0);
+    juce::MemoryBlock blob;
+    juce::AudioProcessor::copyXmlToBinary(xml, blob);
+
+    EthernautaAudioProcessor fresh;
+    EthernautaAudioProcessor used;
+    for (int v = 0; v < ep::kNumVoices; ++v) setPlain(used, voiceId(v, "link"), 2.0f); // must be reset to None
+
+    for (auto* p : {&fresh, &used}) {
+        p->setStateInformation(blob.getData(), static_cast<int>(blob.getSize()));
+        for (int v = 0; v < ep::kNumVoices; ++v) {
+            CHECK(raw(*p, voiceId(v, "link")) == 0.0f);
+            CHECK(raw(*p, voiceId(v, "gain")) == Catch::Approx(-9.0f - static_cast<float>(v))); // schema-6 values kept
+        }
+        CHECK(raw(*p, "master_gain") == Catch::Approx(-6.0f));
+        CHECK(p->allVoicesLatched());
+        CHECK(static_cast<int>(p->getValueTreeState().state.getProperty("schemaVersion", -1)) == 7);
+    }
+}
+
+TEST_CASE("Voice links round-trip through the state", "[plugin][state][link]")
+{
+    EthernautaAudioProcessor a;
+    for (int v = 0; v < ep::kNumVoices; ++v) setPlain(a, voiceId(v, "link"), static_cast<float>((v + 2) % 7));
+    const auto saved = saveState(a);
+    EthernautaAudioProcessor b;
+    b.setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
+    for (int v = 0; v < ep::kNumVoices; ++v)
+        CHECK(raw(b, voiceId(v, "link")) == static_cast<float>((v + 2) % 7));
 }
 
 TEST_CASE("Empty, null and malformed state leaves defaults untouched", "[plugin][state]")

@@ -3,6 +3,7 @@
 #include "PluginEditor.h"
 
 #include <ethernauta/MasterStage.h>
+#include <ethernauta/VoiceLink.h>
 
 #include <algorithm>
 #include <cmath>
@@ -27,6 +28,7 @@ EthernautaAudioProcessor::EthernautaAudioProcessor()
         p.degree = apvts_.getRawParameterValue(parameterId(i, VoiceParam::Degree));
         p.octave = apvts_.getRawParameterValue(parameterId(i, VoiceParam::Octave));
         p.snap = apvts_.getRawParameterValue(parameterId(i, VoiceParam::Snap));
+        p.link = apvts_.getRawParameterValue(parameterId(i, VoiceParam::Link));
     }
     root_ = apvts_.getRawParameterValue(ethernauta::plugin::kRootParamId);
     snapHysteresis_ = apvts_.getRawParameterValue(ethernauta::plugin::kSnapHysteresisParamId);
@@ -71,29 +73,48 @@ void EthernautaAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     tuner_.setRoot(static_cast<double>(root_->load(std::memory_order_relaxed)));
     const double snapHysteresis = static_cast<double>(snapHysteresis_->load(std::memory_order_relaxed));
     const float choirDriftCents = choirDrift_->load(std::memory_order_relaxed);
-    float* left = buffer.getWritePointer(0);
+    // Voice linking: snapshot every voice's stored values and link choice from the atomics (fixed-size
+    // stack arrays, no allocation), then let each voice play either its own or its source's values. The
+    // stored parameters are only read, never written.
+    constexpr int kVoices = ethernauta::plugin::kNumVoices;
+    std::array<ethernauta::LinkedVoiceSettings, kVoices> stored;
+    std::array<int, kVoices> linkChoices{};
     for (std::size_t i = 0; i < voices_.size(); ++i) {
         const auto& p = params_[i];
+        auto& s = stored[i];
+        s.wave = p.wave->load(std::memory_order_relaxed);
+        s.gain = p.gain->load(std::memory_order_relaxed);
+        s.pitch = p.pitch->load(std::memory_order_relaxed);
+        s.tuning = p.tuning->load(std::memory_order_relaxed);
+        s.degree = p.degree->load(std::memory_order_relaxed);
+        s.octave = p.octave->load(std::memory_order_relaxed);
+        s.snap = p.snap->load(std::memory_order_relaxed);
+        s.latch = p.latch->load(std::memory_order_relaxed) >= 0.5f;
+        linkChoices[i] = static_cast<int>(std::lround(p.link->load(std::memory_order_relaxed)));
+    }
+    float* left = buffer.getWritePointer(0);
+    for (std::size_t i = 0; i < voices_.size(); ++i) {
+        const auto s = ethernauta::resolveLinkedSettings(static_cast<int>(i), linkChoices.data(), stored.data(), kVoices);
         ethernauta::VoiceTuning vt;
-        vt.mode = static_cast<ethernauta::TuningMode>(std::clamp(
-            static_cast<int>(std::lround(p.tuning->load(std::memory_order_relaxed))), 0, ethernauta::kNumTuningModes - 1));
-        vt.degree = static_cast<int>(std::lround(p.degree->load(std::memory_order_relaxed)));
-        vt.octave = static_cast<int>(std::lround(p.octave->load(std::memory_order_relaxed)));
-        vt.snapStrength = static_cast<double>(p.snap->load(std::memory_order_relaxed));
+        vt.mode = static_cast<ethernauta::TuningMode>(
+            std::clamp(static_cast<int>(std::lround(s.tuning)), 0, ethernauta::kNumTuningModes - 1));
+        vt.degree = static_cast<int>(std::lround(s.degree));
+        vt.octave = static_cast<int>(std::lround(s.octave));
+        vt.snapStrength = static_cast<double>(s.snap);
         vt.snapHysteresisCents = snapHysteresis;
         // Voices 1-3 follow choir 1, voices 4-6 choir 2 (only used in Choir mode).
         vt.choirChord = static_cast<ethernauta::ChoirChord>(
             std::clamp(static_cast<int>(std::lround(choirChord_[i / ethernauta::kChoirSize]->load(std::memory_order_relaxed))),
                        0, ethernauta::kNumChoirChords - 1));
-        const double freeHz = ethernauta::pitchToHz(p.pitch->load(std::memory_order_relaxed), 0.0f);
+        const double freeHz = ethernauta::pitchToHz(s.pitch, 0.0f);
 
         auto& voice = voices_[i];
-        voice.setWaveform(ethernauta::waveformFromIndex(static_cast<int>(std::lround(p.wave->load(std::memory_order_relaxed)))));
-        voice.setGainDb(p.gain->load(std::memory_order_relaxed));
+        voice.setWaveform(ethernauta::waveformFromIndex(static_cast<int>(std::lround(s.wave))));
+        voice.setGainDb(s.gain);
         voice.setFrequencyHz(tuner_.targetHz(static_cast<int>(i), vt, freeHz));
         // Drift belongs to Choir mode only; every other mode passes depth 0 (exactly no drift).
         voice.setDriftDepth(vt.mode == ethernauta::TuningMode::Choir ? choirDriftCents : 0.0f);
-        voice.setLatched(p.latch->load(std::memory_order_relaxed) >= 0.5f); // last: the rest is final when the gate opens
+        voice.setLatched(s.latch); // last: the rest is final when the gate opens
         voice.process(left, numSamples);
     }
     // Headroom safeguard for the additive mix of all voices (see MasterStage.h).
@@ -140,6 +161,8 @@ void EthernautaAudioProcessor::setStateInformation(const void* data, int sizeInB
     if (savedVersion < 5) resetDriftParametersToDefaults();
     // Schema 6 added the master volume: an older preset has none, so it stays at 0 dB (unity), as it sounded.
     if (savedVersion < 6) resetMasterParameterToDefault();
+    // Schema 7 added voice linking: an older preset has no links, so every voice stays unlinked, as it sounded.
+    if (savedVersion < 7) resetLinkParametersToDefaults();
     apvts_.state.setProperty(kSchemaVersionKey, ethernauta::plugin::kStateSchemaVersion, nullptr);
 }
 
@@ -183,6 +206,13 @@ void EthernautaAudioProcessor::resetMasterParameterToDefault()
 {
     if (auto* p = apvts_.getParameter(ethernauta::plugin::kMasterGainParamId))
         p->setValueNotifyingHost(p->getDefaultValue());
+}
+
+void EthernautaAudioProcessor::resetLinkParametersToDefaults()
+{
+    for (int i = 0; i < ethernauta::plugin::kNumVoices; ++i)
+        if (auto* p = apvts_.getParameter(ethernauta::plugin::parameterId(i, ethernauta::plugin::VoiceParam::Link)))
+            p->setValueNotifyingHost(p->getDefaultValue());
 }
 
 bool EthernautaAudioProcessor::allVoicesLatched() const noexcept

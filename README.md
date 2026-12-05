@@ -3,10 +3,10 @@
 A JUCE + C++ drone synthesizer with six independent drone voices. Each voice has a waveform selector,
 a latch switch (the voice keeps sounding until toggled off), a gain fader and a pitch control.
 
-Status: step 4, slice 4. Six independent voices (`Voice 1`..`Voice 6`), click-free waveform switching, an
+Status: step 5, slice 1. Six independent voices (`Voice 1`..`Voice 6`), click-free waveform switching, an
 output headroom stage, a shared-root tuning engine (free, 12-TET, just, degree, choir) with glide, snap
-controls, choir tuning (triads from the shared root), slow per-member choir drift, a master volume, a Latch All button and plugin-layer tests.
-No voice linking, general modulation or roughness model yet.
+controls, choir tuning (triads from the shared root), slow per-member choir drift, a master volume, a Latch All button, voice linking and plugin-layer tests.
+No general modulation or roughness model yet.
 
 License: undecided (no LICENSE file yet).
 
@@ -14,7 +14,7 @@ License: undecided (no LICENSE file yet).
 
 | Path | Contents |
 |---|---|
-| `Source/core` | `ethernauta_core`: JUCE-free, real-time-safe C++17 static library. `Oscillator` (PolyBLEP sine/saw/square, triangle; 5 ms waveform crossfade), `ParamSmoother`, `LatchGate`, `DroneVoice`, `VoiceParams`, `MasterStage`, `MasterVolume` (smoothed output level), `Tuning` (math + just table), `Choir` (triad ratios), `TuningEngine`, `DriftLfo` (slow choir drift source) |
+| `Source/core` | `ethernauta_core`: JUCE-free, real-time-safe C++17 static library. `Oscillator` (PolyBLEP sine/saw/square, triangle; 5 ms waveform crossfade), `ParamSmoother`, `LatchGate`, `DroneVoice`, `VoiceParams`, `MasterStage`, `MasterVolume` (smoothed output level), `Tuning` (math + just table), `Choir` (triad ratios), `TuningEngine`, `DriftLfo` (slow choir drift source), `VoiceLink` (pure voice link resolver) |
 | `Source/plugin` | `EthernautaPlugin` (VST3 + Standalone): processor, editor, `VoicePanel`, parameter layout |
 | `tests` | Catch2 v3 tests for the core, plus a guard that the core links no JUCE |
 | `tests/plugin` | Opt-in Catch2 tests of the real processor, parameter layout, state and editor (needs `ETHERNAUTA_BUILD_PLUGIN=ON`) |
@@ -29,7 +29,7 @@ Design notes:
 - Gain is in dB; at or below -60 dB the voice is exactly muted. Pitch is a fractional MIDI note plus cents (default A2 = 110 Hz).
 - Block-size independent: any block split renders bit-identical audio.
 - Six voices: `kNumVoices` in `Source/plugin/ParameterLayout.h` is the single count used by the layout, processor and editor.
-- Parameter IDs are stable strings per voice: `v1_wave`, `v1_latch`, `v1_gain`, `v1_pitch`, `v1_tuning`, `v1_degree`, `v1_octave` ... `v6_*`, plus `v1_snap` ... `v6_snap` and the globals `root`, `snap_hysteresis`, `choir1_chord`, `choir2_chord`, `choir_drift`, `master_gain` (54 parameters). Parameter order is append-only because hosts may automate by index: `v1..v6` wave/latch/gain/pitch first (the original layout), then `v1..v6` tuning/degree/octave, then `root`, then `v1..v6` snap and `snap_hysteresis`, then `choir1_chord`, `choir2_chord`, then `choir_drift`, then `master_gain`; new parameters are appended, never inserted. Defaults: sine, unlatched, -12 dB; pitches form an open A-major stack (A2 E3 A3 C#4 E4 A4); tuning Free.
+- Parameter IDs are stable strings per voice: `v1_wave`, `v1_latch`, `v1_gain`, `v1_pitch`, `v1_tuning`, `v1_degree`, `v1_octave` ... `v6_*`, plus `v1_snap` ... `v6_snap` and the globals `root`, `snap_hysteresis`, `choir1_chord`, `choir2_chord`, `choir_drift`, `master_gain`, and `v1_link` ... `v6_link` (60 parameters). Parameter order is append-only because hosts may automate by index: `v1..v6` wave/latch/gain/pitch first (the original layout), then `v1..v6` tuning/degree/octave, then `root`, then `v1..v6` snap and `snap_hysteresis`, then `choir1_chord`, `choir2_chord`, then `choir_drift`, then `master_gain`, then `v1..v6` link; new parameters are appended, never inserted. Defaults: sine, unlatched, -12 dB; pitches form an open A-major stack (A2 E3 A3 C#4 E4 A4); tuning Free.
 - Headroom: the summed voices pass through a fixed -6 dB trim and `tanh`, so six latched full-gain voices stay within [-1, 1]; silence stays exactly 0.
 - A waveform change while sounding crossfades over 5 ms (no click); while idle it switches instantly. A gain change while idle (or at latch) never ramps.
 
@@ -53,7 +53,7 @@ default 45 = A2 = 110 Hz). Each voice picks a mode (`v{n}_tuning`):
 - Frequency changes glide: while a voice sounds, its frequency moves to the new target with a one-pole of 80 ms in the log (cents) domain, so retuning does not click. An idle voice jumps straight to its target. The glide also applies to the plain pitch knob. It advances per sample, so rendering stays bit-identical for any block size.
 - The pitch dial stays enabled in every mode (it is the value to tune in 12-TET and Just); only Degree and Choir ignore it.
 - State schema 2 added these parameters; state saved by schema 1 loads with the tuning parameters at their defaults.
-- Out of scope for this slice: root cents, voice linking, modulation, roughness model.
+- Out of scope for this slice: root cents, modulation, roughness model.
 
 ### Choir tuning
 
@@ -83,6 +83,17 @@ The global `choir_drift` (0..6 cents, step 0.1, default 0 = off; editor: "Drift"
 The global `master_gain` (-60..0 dB, step 0.1, default 0 dB; editor: "Master", third row) is the final output level. It is applied after the tanh master stage, so the output stays within [-1, 1] at every setting (there is deliberately no boost); at -60 dB the output is exactly muted. At 0 dB the gain is exactly 1.0 and the output is bit-identical to a build without the control. The gain is smoothed (20 ms one-pole, `MasterVolume`), applied to every output channel, and rendering stays bit-identical for any block size. State schema 6 added this parameter; older state loads at 0 dB.
 
 "Latch All" (editor, third row) is a button, not a parameter: it sets the six existing `v{n}_latch` parameters through the parameter tree (host-visible, automatable gestures). When every voice is latched it reads "Unlatch All" and unlatches them all; otherwise it reads "Latch All" and latches them all. The label follows the latch toggles, automation and state loads.
+
+### Voice linking
+
+Each voice has a `v{n}_link` choice (editor: "Link" row, between Latch and Tuning): None (default), V1 ... V6. A voice linked to a source voice plays the source's waveform, gain, pitch, tuning, degree, octave and snap strength; the global snap hysteresis and choir chords stay global. Rules:
+
+- Linking is one-way and has no offsets. The latch is never copied: each voice keeps its own latch, so a follower sounds only when it is latched itself.
+- No chains: if the chosen source is itself linked, or a voice selects itself, the link is ignored and the voice uses its own values. The list is the same for every voice (a voice's own entry is greyed out in the editor) and a self-selection counts as None.
+- The follower's stored parameters are never overwritten; the resolve happens per block in `processBlock` from the parameter atomics (`resolveLinkedSettings` in `Source/core/include/ethernauta/VoiceLink.h`, no allocation, locks or exceptions), so choosing None again restores the voice's own sound.
+- Each voice keeps its own drift LFO and glide state (no phase lock), so a follower in Choir mode still drifts independently.
+- Editor: while a valid link is in effect the linked controls are disabled and show the source's values (display only, nothing is written to the follower's parameters); the latch and the link selector stay editable.
+- State schema 7 added these parameters; older state loads with every link at None.
 
 ## Build and test
 
@@ -124,7 +135,7 @@ Other options: `-DETHERNAUTA_JUCE_DIR=<path>`, `-DETHERNAUTA_JUCE_FETCH=OFF`, `-
 2. Six independent voices (done).
 3. Autotune / harmonic tuning (slice 1 done: shared root, modes, glide).
 4. Three-voice choirs (slice 1 done: triads from the shared root; slice 3 done: slow per-member drift; timbre/formants and linking later).
-5. Linking voices to replicate one voice's setup.
+5. Linking voices to replicate one voice's setup (slice 1 done: one-way links of the per-voice sound and tuning settings; offsets and chains deliberately out of scope).
 6. Release hardening: pluginval level 10 in CI, CPU budget test, license decision, installers.
 
 Testing status (what is covered and what is pending) is tracked in `.claude/skills/juce-plugin-testing/SKILL.md`.
