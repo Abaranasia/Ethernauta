@@ -17,15 +17,25 @@ namespace {
 struct Lit {
     int num, den;
 };
-constexpr Lit kExpected[4][3] = {
-    {{1, 1}, {5, 4}, {3, 2}},  // Major
-    {{1, 1}, {6, 5}, {3, 2}},  // Minor
-    {{1, 1}, {7, 6}, {3, 2}},  // Septimal minor
-    {{1, 1}, {9, 7}, {3, 2}},  // Supermajor
+constexpr int kNumChords = 10;
+constexpr int kExpectedSize[kNumChords] = {3, 3, 3, 3, 3, 3, 4, 4, 4, 4};
+constexpr Lit kExpected[kNumChords][4] = {
+    {{1, 1}, {5, 4}, {3, 2}, {1, 1}},   // Major
+    {{1, 1}, {6, 5}, {3, 2}, {1, 1}},   // Minor
+    {{1, 1}, {7, 6}, {3, 2}, {1, 1}},   // Septimal minor
+    {{1, 1}, {9, 7}, {3, 2}, {1, 1}},   // Supermajor
+    {{1, 1}, {9, 8}, {3, 2}, {1, 1}},   // Sus2
+    {{1, 1}, {4, 3}, {3, 2}, {1, 1}},   // Sus4
+    {{1, 1}, {5, 4}, {3, 2}, {15, 8}},  // Maj7
+    {{1, 1}, {6, 5}, {3, 2}, {9, 5}},   // Min7
+    {{1, 1}, {5, 4}, {3, 2}, {7, 4}},   // Dom7 (harmonic seventh)
+    {{1, 1}, {5, 4}, {3, 2}, {9, 4}},   // Add9
 };
 
-constexpr et::ChoirChord kChords[4] = {et::ChoirChord::Major, et::ChoirChord::Minor,
-                                       et::ChoirChord::SeptimalMinor, et::ChoirChord::Supermajor};
+constexpr et::ChoirChord kChords[kNumChords] = {
+    et::ChoirChord::Major, et::ChoirChord::Minor, et::ChoirChord::SeptimalMinor, et::ChoirChord::Supermajor,
+    et::ChoirChord::Sus2,  et::ChoirChord::Sus4,  et::ChoirChord::Maj7,          et::ChoirChord::Min7,
+    et::ChoirChord::Dom7,  et::ChoirChord::Add9};
 
 double expectedRatio(int chord, int member)
 {
@@ -36,7 +46,8 @@ et::VoiceTuning choir(et::ChoirChord chord, int octave = 0)
 {
     et::VoiceTuning t;
     t.mode = et::TuningMode::Choir;
-    t.choirChord = chord;
+    t.choirChords[0] = chord;
+    t.choirChords[1] = chord;
     t.octave = octave;
     return t;
 }
@@ -45,12 +56,19 @@ et::VoiceTuning choir(et::ChoirChord chord, int octave = 0)
 
 TEST_CASE("Choir: frozen enum values and counts", "[choir]")
 {
-    STATIC_REQUIRE(et::kChoirSize == 3);
-    STATIC_REQUIRE(et::kNumChoirChords == 4);
+    STATIC_REQUIRE(et::kMaxChoirSize == 4);
+    STATIC_REQUIRE(et::kChoirVoices == 6);
+    STATIC_REQUIRE(et::kNumChoirChords == 10);
     STATIC_REQUIRE(static_cast<int>(et::ChoirChord::Major) == 0);
     STATIC_REQUIRE(static_cast<int>(et::ChoirChord::Minor) == 1);
     STATIC_REQUIRE(static_cast<int>(et::ChoirChord::SeptimalMinor) == 2);
     STATIC_REQUIRE(static_cast<int>(et::ChoirChord::Supermajor) == 3);
+    STATIC_REQUIRE(static_cast<int>(et::ChoirChord::Sus2) == 4);
+    STATIC_REQUIRE(static_cast<int>(et::ChoirChord::Sus4) == 5);
+    STATIC_REQUIRE(static_cast<int>(et::ChoirChord::Maj7) == 6);
+    STATIC_REQUIRE(static_cast<int>(et::ChoirChord::Min7) == 7);
+    STATIC_REQUIRE(static_cast<int>(et::ChoirChord::Dom7) == 8);
+    STATIC_REQUIRE(static_cast<int>(et::ChoirChord::Add9) == 9);
     // Choir is appended after the existing modes; their values never change.
     STATIC_REQUIRE(static_cast<int>(et::TuningMode::Free) == 0);
     STATIC_REQUIRE(static_cast<int>(et::TuningMode::EqualTempered) == 1);
@@ -62,17 +80,38 @@ TEST_CASE("Choir: frozen enum values and counts", "[choir]")
 
 TEST_CASE("Choir: exact ratios per chord and member", "[choir]")
 {
-    for (int c = 0; c < 4; ++c)
-        for (int m = 0; m < 3; ++m) {
+    for (int c = 0; c < kNumChords; ++c)
+        for (int m = 0; m < kExpectedSize[c]; ++m) {
             INFO("chord " << c << " member " << m);
             CHECK(et::choirRatio(kChords[c], m) == expectedRatio(c, m)); // exact: same num/den division
         }
 }
 
+TEST_CASE("Choir: chord sizes (existing chords stay triads, the new sevenths and add9 have four notes)", "[choir]")
+{
+    for (int c = 0; c < kNumChords; ++c) {
+        INFO("chord " << c);
+        CHECK(et::choirSize(kChords[c]) == kExpectedSize[c]);
+    }
+    STATIC_REQUIRE(et::choirSize(et::ChoirChord::Major) == 3);
+    STATIC_REQUIRE(et::choirSize(et::ChoirChord::Dom7) == 4);
+    // Out-of-range chord counts as Major (3 notes).
+    CHECK(et::choirSize(static_cast<et::ChoirChord>(99)) == 3);
+    CHECK(et::choirSize(static_cast<et::ChoirChord>(-1)) == 3);
+    CHECK(et::choirSize(static_cast<et::ChoirChord>(std::numeric_limits<int>::min())) == 3);
+}
+
+TEST_CASE("Choir: the seventh of Dom7 is the harmonic seventh and Maj7 is the just major seventh", "[choir]")
+{
+    CHECK(et::choirCents(et::ChoirChord::Dom7, 3) == Approx(968.8259064691).margin(1e-6));
+    CHECK(et::choirCents(et::ChoirChord::Maj7, 3) == Approx(1088.2687).margin(1e-3));
+    CHECK(et::choirCents(et::ChoirChord::Sus4, 1) == Approx(498.0449991347).margin(1e-6));
+}
+
 TEST_CASE("Choir: cents match 1200*log2(ratio)", "[choir]")
 {
-    for (int c = 0; c < 4; ++c)
-        for (int m = 0; m < 3; ++m) {
+    for (int c = 0; c < kNumChords; ++c)
+        for (int m = 0; m < kExpectedSize[c]; ++m) {
             INFO("chord " << c << " member " << m);
             const double want = 1200.0 * std::log2(expectedRatio(c, m));
             CHECK(et::choirCents(kChords[c], m) == Approx(want).margin(1e-9));
@@ -90,16 +129,18 @@ TEST_CASE("Choir: out-of-range chord or member falls back to a safe value", "[ch
         CHECK(et::choirRatio(badChord, m) == expectedRatio(0, m));
         CHECK(et::choirRatio(negChord, m) == expectedRatio(0, m));
     }
-    for (const int badMember : {-1, 3, 99, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()})
-        for (int c = 0; c < 4; ++c) {
+    for (const int badMember : {-1, 4, 99, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()})
+        for (int c = 0; c < kNumChords; ++c) {
             INFO("member " << badMember);
             CHECK(et::choirRatio(kChords[c], badMember) == 1.0);
             CHECK(et::choirCents(kChords[c], badMember) == 0.0);
         }
+    // Member 3 does not exist in a triad: the root (1/1), not a stale table cell.
+    for (int c = 0; c < 6; ++c) CHECK(et::choirRatio(kChords[c], 3) == 1.0);
     CHECK(std::isfinite(et::choirCents(badChord, 7)));
 }
 
-TEST_CASE("Choir mode: voices map to members 0,1,2,0,1,2", "[choir][engine]")
+TEST_CASE("Choir mode: two triads map voices to members 0,1,2,0,1,2", "[choir][engine]")
 {
     et::TuningEngine e;
     e.setRoot(45.0);
@@ -118,11 +159,13 @@ TEST_CASE("Choir mode: every chord at several roots and octaves", "[choir][engin
     for (const double note : {24.0, 45.0, 52.0, 60.0, 81.0}) {
         e.setRoot(note);
         const double root = 440.0 * std::exp2((note - 69.0) / 12.0);
-        for (int c = 0; c < 4; ++c)
+        for (int c = 0; c < kNumChords; ++c)
             for (int oct = -3; oct <= 3; ++oct)
-                for (int v = 0; v < 6; ++v) {
+                // Both choirs use the same chord here, so choir 2 starts at voice kExpectedSize[c].
+                for (int v = 0; v < 2 * kExpectedSize[c] && v < et::kChoirVoices; ++v) {
                     INFO("root " << note << " chord " << c << " octave " << oct << " voice " << v);
-                    const double want = root * expectedRatio(c, v % 3) * std::exp2(static_cast<double>(oct));
+                    const int member = v % kExpectedSize[c];
+                    const double want = root * expectedRatio(c, member) * std::exp2(static_cast<double>(oct));
                     CHECK(e.targetHz(v, choir(kChords[c], oct), 777.0) == Approx(want).epsilon(1e-12));
                 }
     }
@@ -164,7 +207,7 @@ TEST_CASE("Choir mode: members form the right intervals against the shared root"
 {
     et::TuningEngine e;
     e.setRoot(57.0);
-    for (int c = 0; c < 4; ++c) {
+    for (int c = 0; c < 6; ++c) { // the triads
         const double r = e.targetHz(0, choir(kChords[c]), 1.0);
         const double third = e.targetHz(1, choir(kChords[c]), 1.0);
         const double fifth = e.targetHz(2, choir(kChords[c]), 1.0);
@@ -192,15 +235,19 @@ TEST_CASE("Choir mode: out-of-range voice, chord and member are safe", "[choir][
 
     auto bad = choir(static_cast<et::ChoirChord>(99));
     CHECK(e.targetHz(1, bad, 1.0) == Approx(e.rootHz() * 1.25).epsilon(1e-12));
-    bad.choirChord = static_cast<et::ChoirChord>(-7);
+    bad = choir(static_cast<et::ChoirChord>(-7));
     CHECK(e.targetHz(2, bad, 1.0) == Approx(e.rootHz() * 1.5).epsilon(1e-12));
 
-    // Every voice slot up to kMaxVoices stays finite and positive, members wrapping by voice % 3.
+    // Every voice slot up to kMaxVoices stays finite and positive. Two Major triads fill voices 0-5; a
+    // Choir-tuned voice outside both chords falls back to its own (free) pitch.
     for (int v = 0; v < et::TuningEngine::kMaxVoices; ++v) {
         const double hz = e.targetHz(v, t, 100.0);
         CHECK(std::isfinite(hz));
         CHECK(hz > 0.0);
-        CHECK(hz == Approx(e.rootHz() * expectedRatio(0, v % 3)).epsilon(1e-12));
+        if (v < 6)
+            CHECK(hz == Approx(e.rootHz() * expectedRatio(0, v % 3)).epsilon(1e-12));
+        else
+            CHECK(hz == 100.0);
     }
 }
 
@@ -213,7 +260,7 @@ TEST_CASE("Choir mode does not disturb the other modes", "[choir][engine]")
     et::VoiceTuning degree;
     degree.mode = et::TuningMode::Degree;
     degree.degree = 10; // 3/2
-    degree.choirChord = et::ChoirChord::Supermajor; // must be ignored outside Choir mode
+    degree.choirChords[0] = et::ChoirChord::Supermajor; // must be ignored outside Choir mode
     CHECK(e.targetHz(1, degree, 999.0) == Approx(root * 1.5).epsilon(1e-12));
 
     et::VoiceTuning freeT;
@@ -251,4 +298,126 @@ TEST_CASE("Choir mode drops the Just snap memory: a stale key is not held across
     held.setRoot(45.0);
     (void)held.targetHz(2, just, inputHz(mid - 1.0));
     CHECK(held.targetHz(2, just, inputHz(mid + 1.0)) == Approx(root * 10.0 / 9.0).epsilon(1e-12));
+}
+
+// ---- Chords fill voices in order ---------------------------------------------------------------------
+
+namespace {
+et::VoiceTuning choirPair(et::ChoirChord c1, et::ChoirChord c2, int octave = 0)
+{
+    et::VoiceTuning t;
+    t.mode = et::TuningMode::Choir;
+    t.choirChords[0] = c1;
+    t.choirChords[1] = c2;
+    t.octave = octave;
+    return t;
+}
+} // namespace
+
+TEST_CASE("Choir resolver: two triads give voices 0-2 and 3-5, identical to voice % 3", "[choir][resolver]")
+{
+    for (const auto c1 : kChords)
+        for (const auto c2 : kChords) {
+            if (et::choirSize(c1) != 3 || et::choirSize(c2) != 3) continue;
+            for (int v = 0; v < 6; ++v) {
+                const auto s = et::resolveChoirSlot(c1, c2, v);
+                INFO("voice " << v);
+                CHECK(s.choir == v / 3);
+                CHECK(s.member == v % 3);
+            }
+        }
+}
+
+TEST_CASE("Choir resolver: 4+2 style layouts fill in order", "[choir][resolver]")
+{
+    // Maj7 (4) then Major (3): voices 0-3 = choir 1, voices 4-5 = choir 2 members 0-1 (member 2 truncated).
+    const int choirOf[6] = {0, 0, 0, 0, 1, 1};
+    const int memberOf[6] = {0, 1, 2, 3, 0, 1};
+    for (int v = 0; v < 6; ++v) {
+        const auto s = et::resolveChoirSlot(et::ChoirChord::Maj7, et::ChoirChord::Major, v);
+        INFO("voice " << v);
+        CHECK(s.choir == choirOf[v]);
+        CHECK(s.member == memberOf[v]);
+    }
+}
+
+TEST_CASE("Choir resolver: a triad then a four-note chord leaves voice 6 nowhere, 4+4 truncates choir 2", "[choir][resolver]")
+{
+    // Major (3) + Dom7 (4) = 7 > 6: choir 2 holds members 0..2 only.
+    const int choirOf[6] = {0, 0, 0, 1, 1, 1};
+    const int memberOf[6] = {0, 1, 2, 0, 1, 2};
+    for (int v = 0; v < 6; ++v) {
+        const auto s = et::resolveChoirSlot(et::ChoirChord::Major, et::ChoirChord::Dom7, v);
+        CHECK(s.choir == choirOf[v]);
+        CHECK(s.member == memberOf[v]);
+    }
+    // Dom7 + Add9 = 8 > 6: choir 1 takes 0-3, choir 2 only members 0-1 at voices 4-5.
+    CHECK(et::resolveChoirSlot(et::ChoirChord::Dom7, et::ChoirChord::Add9, 3).choir == 0);
+    CHECK(et::resolveChoirSlot(et::ChoirChord::Dom7, et::ChoirChord::Add9, 3).member == 3);
+    CHECK(et::resolveChoirSlot(et::ChoirChord::Dom7, et::ChoirChord::Add9, 4).choir == 1);
+    CHECK(et::resolveChoirSlot(et::ChoirChord::Dom7, et::ChoirChord::Add9, 4).member == 0);
+    CHECK(et::resolveChoirSlot(et::ChoirChord::Dom7, et::ChoirChord::Add9, 5).choir == 1);
+    CHECK(et::resolveChoirSlot(et::ChoirChord::Dom7, et::ChoirChord::Add9, 5).member == 1);
+}
+
+TEST_CASE("Choir resolver: voices past both chords are in no choir", "[choir][resolver]")
+{
+    // Sus2 (3) + Sus2 (3) fills all six voices; nothing is left over and out-of-range voices are none.
+    for (const int v : {-1, 6, 7, 99, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()}) {
+        const auto s = et::resolveChoirSlot(et::ChoirChord::Sus2, et::ChoirChord::Sus2, v);
+        INFO("voice " << v);
+        CHECK(s.choir == -1);
+        CHECK(s.member == 0);
+        CHECK_FALSE(s.inChoir());
+    }
+    CHECK(et::resolveChoirSlot(et::ChoirChord::Major, et::ChoirChord::Major, 5).inChoir());
+    // Out-of-range chords sanitise to Major (3 notes).
+    const auto s = et::resolveChoirSlot(static_cast<et::ChoirChord>(99), static_cast<et::ChoirChord>(-3), 4);
+    CHECK(s.choir == 1);
+    CHECK(s.member == 1);
+}
+
+TEST_CASE("Choir resolver is constexpr", "[choir][resolver]")
+{
+    STATIC_REQUIRE(et::resolveChoirSlot(et::ChoirChord::Maj7, et::ChoirChord::Major, 4).choir == 1);
+    STATIC_REQUIRE(et::resolveChoirSlot(et::ChoirChord::Maj7, et::ChoirChord::Major, 3).member == 3);
+}
+
+TEST_CASE("Choir mode: a four-note chord fills voices 0-3 and the second chord follows", "[choir][engine]")
+{
+    et::TuningEngine e;
+    e.setRoot(45.0);
+    const double root = e.rootHz();
+    // Dom7 in choir 1 (voices 0-3), Minor in choir 2 (voices 4-5 and the truncated fifth).
+    const auto t = choirPair(et::ChoirChord::Dom7, et::ChoirChord::Minor);
+    const double want[6] = {root, root * 5.0 / 4.0, root * 3.0 / 2.0, root * 7.0 / 4.0, root, root * 6.0 / 5.0};
+    for (int v = 0; v < 6; ++v) {
+        INFO("voice " << v);
+        CHECK(e.targetHz(v, t, 12345.0) == Approx(want[v]).epsilon(1e-12));
+    }
+}
+
+TEST_CASE("Choir mode: a Choir voice outside every chord plays its own pitch like Free", "[choir][engine]")
+{
+    et::TuningEngine e;
+    e.setRoot(45.0);
+    // Two triads: voices 6.. are in no chord. Octave is ignored exactly as in Free mode.
+    const auto t = choirPair(et::ChoirChord::Major, et::ChoirChord::Major, 2);
+    CHECK(e.targetHz(6, t, 321.5) == 321.5);
+    CHECK(e.targetHz(9, t, 55.0) == 55.0);
+    CHECK(e.targetHz(6, t, std::numeric_limits<double>::quiet_NaN()) > 0.0);
+    // Its snap memory is cleared as for Free: a later Just call starts fresh.
+    et::VoiceTuning free_;
+    CHECK(e.targetHz(6, free_, 321.5) == 321.5);
+}
+
+TEST_CASE("Choir mode: the resolver ignores the per-voice tuning of other voices", "[choir][engine]")
+{
+    // Positions depend only on the chords, so a Free voice 1 does not shift voice 2 to member 0.
+    et::TuningEngine e;
+    e.setRoot(45.0);
+    et::VoiceTuning freeT;
+    CHECK(e.targetHz(1, freeT, 200.0) == 200.0);
+    CHECK(e.targetHz(2, choirPair(et::ChoirChord::Major, et::ChoirChord::Major), 1.0)
+          == Approx(e.rootHz() * 1.5).epsilon(1e-12));
 }

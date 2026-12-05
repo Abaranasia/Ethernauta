@@ -92,6 +92,11 @@ void EthernautaAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         s.latch = p.latch->load(std::memory_order_relaxed) >= 0.5f;
         linkChoices[i] = static_cast<int>(std::lround(p.link->load(std::memory_order_relaxed)));
     }
+    std::array<ethernauta::ChoirChord, ethernauta::plugin::kNumChoirs> chords{};
+    for (std::size_t c = 0; c < chords.size(); ++c)
+        chords[c] = static_cast<ethernauta::ChoirChord>(
+            std::clamp(static_cast<int>(std::lround(choirChord_[c]->load(std::memory_order_relaxed))), 0,
+                       ethernauta::kNumChoirChords - 1));
     float* left = buffer.getWritePointer(0);
     for (std::size_t i = 0; i < voices_.size(); ++i) {
         const auto s = ethernauta::resolveLinkedSettings(static_cast<int>(i), linkChoices.data(), stored.data(), kVoices);
@@ -102,18 +107,19 @@ void EthernautaAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         vt.octave = static_cast<int>(std::lround(s.octave));
         vt.snapStrength = static_cast<double>(s.snap);
         vt.snapHysteresisCents = snapHysteresis;
-        // Voices 1-3 follow choir 1, voices 4-6 choir 2 (only used in Choir mode).
-        vt.choirChord = static_cast<ethernauta::ChoirChord>(
-            std::clamp(static_cast<int>(std::lround(choirChord_[i / ethernauta::kChoirSize]->load(std::memory_order_relaxed))),
-                       0, ethernauta::kNumChoirChords - 1));
+        // Both chords are global; chords fill the voices in order (only used in Choir mode).
+        vt.choirChords[0] = chords[0];
+        vt.choirChords[1] = chords[1];
         const double freeHz = ethernauta::pitchToHz(s.pitch, 0.0f);
 
         auto& voice = voices_[i];
         voice.setWaveform(ethernauta::waveformFromIndex(static_cast<int>(std::lround(s.wave))));
         voice.setGainDb(s.gain);
         voice.setFrequencyHz(tuner_.targetHz(static_cast<int>(i), vt, freeHz));
-        // Drift belongs to Choir mode only; every other mode passes depth 0 (exactly no drift).
-        voice.setDriftDepth(vt.mode == ethernauta::TuningMode::Choir ? choirDriftCents : 0.0f);
+        // Drift belongs to voices actually inside a chord: Choir mode and a chord slot. Every other voice
+        // (other modes, or a Choir-tuned leftover that plays like Free) passes depth 0 (exactly no drift).
+        const bool inChord = ethernauta::resolveChoirSlot(chords[0], chords[1], static_cast<int>(i)).inChoir();
+        voice.setDriftDepth(vt.mode == ethernauta::TuningMode::Choir && inChord ? choirDriftCents : 0.0f);
         voice.setLatched(s.latch); // last: the rest is final when the gate opens
         voice.process(left, numSamples);
     }

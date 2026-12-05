@@ -23,8 +23,9 @@ struct VoiceTuning {
     double snapStrength = 1.0;
     // Just mode only. A voice leaves its grid point only once another is closer by more than this.
     double snapHysteresisCents = kDefaultSnapHysteresisCents;
-    // Choir mode only: the triad this voice is a member of (see Choir.h).
-    ChoirChord choirChord = ChoirChord::Major;
+    // Choir mode only: the chord of each choir (global, same for every voice). Chords fill the voices in
+    // order (see resolveChoirSlot in Choir.h); a Choir-tuned voice in no chord plays like Free.
+    ChoirChord choirChords[2] = {ChoirChord::Major, ChoirChord::Major};
 };
 
 // Computes each voice's target frequency from ONE shared root, never neighbour to neighbour, so
@@ -36,8 +37,9 @@ struct VoiceTuning {
 //   Just           nearest snap candidate (default: the octave-reduced just scale) relative to the
 //                  root, octave kept, pulled with snapStrength; see JustSnap.h
 //   Degree         root * ratio(degree) * 2^octave; ignores the voice's own frequency
-//   Choir          root * choirRatio(chord, voice % kChoirSize) * 2^octave (a triad member, see
-//                  Choir.h); ignores the voice's own frequency
+//   Choir          root * choirRatio(chord, member) * 2^octave, where the chord and member come from
+//                  resolveChoirSlot(choirChords[0], choirChords[1], voice) (see Choir.h); ignores the
+//                  voice's own frequency. A voice in no chord falls back to Free (its own frequency).
 //
 // Snapping has hysteresis: a voice leaves its current grid point only once another point is more than
 // the hysteresis closer (kHysteresisCents for 12-TET; VoiceTuning::snapHysteresisCents for Just),

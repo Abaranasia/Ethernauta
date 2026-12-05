@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <memory>
 
 using namespace plugintest;
 namespace ep = ethernauta::plugin;
@@ -440,6 +441,58 @@ TEST_CASE("Choir mode plays a triad from the root in both groups, with each grou
             CHECK(hz == Catch::Approx(expected).epsilon(1e-3));
         }
     }
+}
+
+TEST_CASE("A four-note chord takes four voices and the second chord starts after it",
+          "[plugin][audio][tuning][choir]")
+{
+    constexpr double sr = 48000.0;
+    constexpr int kChoirMode = 4;
+    constexpr int kMin = 1, kDom7 = 8, kMaj7 = 6, kAdd9 = 9;
+    struct Layout {
+        int chord1, chord2;
+        double ratio[ep::kNumVoices]; // frequency ratio of each voice above the root
+    };
+    // Written out literally. Voices past the chords' fit are truncated (choir 2 loses its last members).
+    const Layout layouts[] = {
+        {kDom7, kMin, {1.0, 5.0 / 4.0, 3.0 / 2.0, 7.0 / 4.0, 1.0, 6.0 / 5.0}},
+        {kMaj7, kAdd9, {1.0, 5.0 / 4.0, 3.0 / 2.0, 15.0 / 8.0, 1.0, 5.0 / 4.0}},
+    };
+    for (const auto& layout : layouts)
+        for (int v = 0; v < ep::kNumVoices; ++v) {
+            EthernautaAudioProcessor p;
+            setPlain(p, "root", 45.0f);
+            setPlain(p, ep::kChoir1ChordParamId, static_cast<float>(layout.chord1));
+            setPlain(p, ep::kChoir2ChordParamId, static_cast<float>(layout.chord2));
+            for (int w = 0; w < ep::kNumVoices; ++w) {
+                setPlain(p, voiceId(w, "tuning"), static_cast<float>(kChoirMode));
+                setPlain(p, voiceId(w, "pitch"), 80.0f); // ignored: every voice sits in a chord slot
+            }
+            const double hz = measureVoice(p, v, sr);
+            INFO("chords " << layout.chord1 << "/" << layout.chord2 << " voice " << v + 1 << " measured " << hz);
+            CHECK(hz == Catch::Approx(midiNoteToHz(45.0) * layout.ratio[v]).epsilon(1e-3));
+        }
+}
+
+TEST_CASE("Voices of a mixed layout keep their own tuning mode; chord slots are positional",
+          "[plugin][audio][tuning][choir]")
+{
+    constexpr double sr = 48000.0;
+    // Dom7 + Minor, but voice 2 (index 1) is Free: it plays its own pitch and voice 3 (index 2) still
+    // sits in slot 2 (the fifth), not slot 1.
+    auto make = []() {
+        auto p = std::make_unique<EthernautaAudioProcessor>();
+        setPlain(*p, "root", 45.0f);
+        setPlain(*p, ep::kChoir1ChordParamId, 8.0f);
+        setPlain(*p, ep::kChoir2ChordParamId, 1.0f);
+        for (int w = 0; w < ep::kNumVoices; ++w) setPlain(*p, voiceId(w, "tuning"), 4.0f);
+        setPlain(*p, voiceId(1, "tuning"), 0.0f);
+        setPlain(*p, voiceId(1, "pitch"), 60.0f);
+        return p;
+    };
+    CHECK(measureVoice(*make(), 1, sr) == Catch::Approx(midiNoteToHz(60.0)).epsilon(1e-3));
+    CHECK(measureVoice(*make(), 2, sr) == Catch::Approx(midiNoteToHz(45.0) * 1.5).epsilon(1e-3));
+    CHECK(measureVoice(*make(), 3, sr) == Catch::Approx(midiNoteToHz(45.0) * 1.75).epsilon(1e-3));
 }
 
 TEST_CASE("A choir chord does not affect a voice that is not in Choir mode", "[plugin][audio][tuning][choir]")

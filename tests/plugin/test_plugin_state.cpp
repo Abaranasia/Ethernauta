@@ -420,3 +420,40 @@ TEST_CASE("Right tag with unknown and out-of-range parameters is handled safely"
     prepare(p, 48000.0, 512);
     CHECK(allFinite(render(p, 4096, 512).left));
 }
+
+TEST_CASE("Appended chord choices keep every stored chord index and round-trip the new ones",
+          "[plugin][state][choir]")
+{
+    // No schema bump is needed: APVTS stores the denormalised choice index, so a state written when the
+    // list had four chords loads to the same chord now that it has ten.
+    juce::XmlElement xml("EthernautaState");
+    xml.setAttribute("schemaVersion", 7);
+    auto add = [&xml](const std::string& id, double value) {
+        auto* e = xml.createNewChildElement("PARAM");
+        e->setAttribute("id", juce::String(id));
+        e->setAttribute("value", value);
+    };
+    add("choir1_chord", 3.0); // Supermajor, the last chord of the original list
+    add("choir2_chord", 2.0); // Septimal Minor
+    juce::MemoryBlock blob;
+    juce::AudioProcessor::copyXmlToBinary(xml, blob);
+
+    EthernautaAudioProcessor p;
+    p.setStateInformation(blob.getData(), static_cast<int>(blob.getSize()));
+    CHECK(raw(p, "choir1_chord") == 3.0f);
+    CHECK(raw(p, "choir2_chord") == 2.0f);
+    const auto& c1 = *p.getValueTreeState().getParameter("choir1_chord");
+    CHECK(c1.getText(c1.convertTo0to1(raw(p, "choir1_chord")), 32) == "Supermajor");
+
+    // The new chords survive a save/load round trip.
+    EthernautaAudioProcessor src;
+    setPlain(src, "choir1_chord", 9.0f);
+    setPlain(src, "choir2_chord", 6.0f);
+    juce::MemoryBlock saved;
+    src.getStateInformation(saved);
+    EthernautaAudioProcessor dst;
+    dst.setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
+    CHECK(raw(dst, "choir1_chord") == 9.0f);
+    CHECK(raw(dst, "choir2_chord") == 6.0f);
+    CHECK(static_cast<int>(dst.getValueTreeState().state.getProperty("schemaVersion", -1)) == 7);
+}

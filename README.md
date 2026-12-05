@@ -5,7 +5,7 @@ a latch switch (the voice keeps sounding until toggled off), a gain fader and a 
 
 Status: step 5, slice 1. Six independent voices (`Voice 1`..`Voice 6`), click-free waveform switching, an
 output headroom stage, a shared-root tuning engine (free, 12-TET, just, degree, choir) with glide, snap
-controls, choir tuning (triads from the shared root), slow per-member choir drift, a master volume, a Latch All button, voice linking and plugin-layer tests.
+controls, choir tuning (3- and 4-note chords from the shared root), slow per-member choir drift, a master volume, a Latch All button, voice linking and plugin-layer tests.
 No general modulation or roughness model yet.
 
 License: undecided (no LICENSE file yet).
@@ -14,7 +14,7 @@ License: undecided (no LICENSE file yet).
 
 | Path | Contents |
 |---|---|
-| `Source/core` | `ethernauta_core`: JUCE-free, real-time-safe C++17 static library. `Oscillator` (PolyBLEP sine/saw/square, triangle; 5 ms waveform crossfade), `ParamSmoother`, `LatchGate`, `DroneVoice`, `VoiceParams`, `MasterStage`, `MasterVolume` (smoothed output level), `Tuning` (math + just table), `Choir` (triad ratios), `TuningEngine`, `DriftLfo` (slow choir drift source), `VoiceLink` (pure voice link resolver) |
+| `Source/core` | `ethernauta_core`: JUCE-free, real-time-safe C++17 static library. `Oscillator` (PolyBLEP sine/saw/square, triangle; 5 ms waveform crossfade), `ParamSmoother`, `LatchGate`, `DroneVoice`, `VoiceParams`, `MasterStage`, `MasterVolume` (smoothed output level), `Tuning` (math + just table), `Choir` (chord ratios and the in-order voice resolver), `TuningEngine`, `DriftLfo` (slow choir drift source), `VoiceLink` (pure voice link resolver) |
 | `Source/plugin` | `EthernautaPlugin` (VST3 + Standalone): processor, editor, `VoicePanel`, parameter layout |
 | `tests` | Catch2 v3 tests for the core, plus a guard that the core links no JUCE |
 | `tests/plugin` | Opt-in Catch2 tests of the real processor, parameter layout, state and editor (needs `ETHERNAUTA_BUILD_PLUGIN=ON`) |
@@ -57,21 +57,29 @@ default 45 = A2 = 110 Hz). Each voice picks a mode (`v{n}_tuning`):
 
 ### Choir tuning
 
-A choir is three voices tuned as a triad from the one shared root (never neighbour to neighbour, so no comma drift). Voices 1-3 are choir 1 and voices 4-6 choir 2; a voice's member is `voice % 3` (0 = root, 1 = third, 2 = fifth). Set a voice's tuning to `Choir` (the last `v{n}_tuning` choice) and pick the chord of its choir with the global `choir1_chord` / `choir2_chord` (editor: "Choir 1" / "Choir 2"):
+A choir is a musical chord: a group of voices tuned together from the one shared root (never neighbour to neighbour, so no comma drift). Each chord has 3 or 4 notes (member 0 = root). Set a voice's tuning to `Choir` (the last `v{n}_tuning` choice) and pick the chords with the global `choir1_chord` / `choir2_chord` (editor: "Choir 1" / "Choir 2"):
 
-| Chord | Root | Third | Fifth |
-|---|---|---|---|
-| Major (default) | 1/1 | 5/4 | 3/2 |
-| Minor | 1/1 | 6/5 | 3/2 |
-| Septimal Minor | 1/1 | 7/6 | 3/2 |
-| Supermajor | 1/1 | 9/7 | 3/2 |
+| Chord | Notes | Root | 2nd | 3rd | 4th |
+|---|---|---|---|---|---|
+| Major (default) | 3 | 1/1 | 5/4 | 3/2 | |
+| Minor | 3 | 1/1 | 6/5 | 3/2 | |
+| Septimal Minor | 3 | 1/1 | 7/6 | 3/2 | |
+| Supermajor | 3 | 1/1 | 9/7 | 3/2 | |
+| Sus2 | 3 | 1/1 | 9/8 | 3/2 | |
+| Sus4 | 3 | 1/1 | 4/3 | 3/2 | |
+| Maj7 | 4 | 1/1 | 5/4 | 3/2 | 15/8 |
+| Min7 | 4 | 1/1 | 6/5 | 3/2 | 9/5 |
+| Dom7 | 4 | 1/1 | 5/4 | 3/2 | 7/4 (harmonic seventh) |
+| Add9 | 4 | 1/1 | 5/4 | 3/2 | 9/4 |
 
-- `v{n}_octave` still transposes each voice; `pitch` is ignored. The chord order is frozen (`Source/core/include/ethernauta/Choir.h`); entries may only be appended.
-- State schema 4 added these parameters; older state loads with both chords at Major.
+- Chords fill the voices in order: choir 1 takes voices 1..n1 (n1 = its size), choir 2 takes the next n2 voices. Two triads give voices 1-3 and 4-6, as before; Maj7 + Major gives 1-4 and 5-6 (the third note of choir 2 does not fit and does not exist). The assignment is positional (`resolveChoirSlot` in `Source/core/include/ethernauta/Choir.h`) and independent of any voice's tuning mode: a voice sits in its slot even when it is not in Choir mode, and only Choir-tuned voices use the chord ratio.
+- Leftover voices: a Choir-tuned voice that sits in no chord slot plays like Free (its own `pitch`, no chord, no drift, `octave` ignored). With six voices and chords of at least three notes both choirs always cover voices 1-6, so this only matters to the core engine (voice indices past the sixth); the fallback is defined and tested there. Other tuning modes are unaffected on every voice.
+- `v{n}_octave` still transposes each voice; `pitch` is ignored in Choir mode. The chord order is frozen (`Choir.h`); entries may only be appended (the six new chords were appended after Supermajor).
+- State schema 4 added these parameters; older state loads with both chords at Major. Appending chord choices needs no schema bump: the state stores the choice index, so earlier presets load to the same chord.
 
 ### Choir drift
 
-The global `choir_drift` (0..6 cents, step 0.1, default 0 = off; editor: "Drift", second row) makes every voice whose tuning is `Choir` wander by up to +-depth cents so the members of a choir are not perfectly static. Other tuning modes never drift, and depth 0 renders bit-identically to a synth without the feature.
+The global `choir_drift` (0..6 cents, step 0.1, default 0 = off; editor: "Drift", second row) makes every Choir-tuned voice that sits in a chord wander by up to +-depth cents so the members of a choir are not perfectly static. Other tuning modes never drift, and depth 0 renders bit-identically to a synth without the feature.
 
 - The offset is added in the cents domain, per sample, on top of the tuned target and the retune glide; the tuned grid itself never changes.
 - Each voice has its own generator (`DriftLfo`): the mean of two sines at slow, incommensurate rates (0.05-0.19 Hz, different per voice index) with fixed start phases, so voices never lock and every run is identical (no random numbers, no clock). The value depends only on the number of samples a voice has sounded, so rendering stays bit-identical for any block size.
@@ -134,7 +142,7 @@ Other options: `-DETHERNAUTA_JUCE_DIR=<path>`, `-DETHERNAUTA_JUCE_FETCH=OFF`, `-
 1. One voice (done).
 2. Six independent voices (done).
 3. Autotune / harmonic tuning (slice 1 done: shared root, modes, glide).
-4. Three-voice choirs (slice 1 done: triads from the shared root; slice 3 done: slow per-member drift; timbre/formants and linking later).
+4. Choirs (slice 1 done: triads from the shared root; slice 2 done: more chord types, 3- or 4-note chords filling voices in order; slice 3 done: slow per-member drift; timbre/formants and linking later).
 5. Linking voices to replicate one voice's setup (slice 1 done: one-way links of the per-voice sound and tuning settings; offsets and chains deliberately out of scope).
 6. Release hardening: pluginval level 10 in CI, CPU budget test, license decision, installers.
 
