@@ -1,0 +1,37 @@
+schema: spec-driven
+
+# Project context (optional)
+# Add only constraints that should guide OpenSpec artifacts and workflows.
+# Include constraints an agent cannot infer by reading the code.
+# Keep general project documentation and discoverable codebase facts out.
+context: |
+  Ethernauta is a JUCE drone synthesizer (VST3 + Standalone, Windows x64).
+  Source/core (ethernauta_core) must stay JUCE-free C++17 and real-time safe: no allocation,
+  locks or exceptions in process paths. Only Source/plugin may use JUCE.
+  Parameter IDs (v<N>_wave, v<N>_latch, ..., root) and the plugin identity (company, manufacturer
+  and plugin codes, bundle ID) are frozen once shipped and must never change.
+  Every change to the core is written test-first (strict TDD).
+  Linux CI builds with clang -Werror, which MSVC does not catch: new code must compile warning-free.
+  Write all artifacts in English. The project is licensed AGPL-3.0-or-later.
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+# Example:
+#   rules:
+#     proposal:
+#       - Keep proposals under 500 words
+#       - Always state what is out of scope
+#     tasks:
+#       - Break tasks into chunks of max 2 hours
+
+# Per-operation guidance (optional)
+# Add advisory guidance for how apply and archive work should be conducted.
+# This is separate from artifact rules above.
+# Example:
+#   operations:
+#     apply:
+#       guidance:
+#         - Keep test summaries concise
+#     archive:
+#       guidance:
+#         - Summarize the archive outcome before finishing

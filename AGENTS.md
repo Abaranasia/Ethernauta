@@ -12,6 +12,7 @@ Project-scoped skills under `.claude/skills/`, applied automatically by trigger 
 
 - [README.md](README.md) — what Ethernauta is, build/test commands, source layout, roadmap
 - [troubleshooting/](troubleshooting/README.md) — solved-bug knowledge base (schema in `.claude/skills/troubleshooting-docs/schema.yaml`)
+- [openspec/](openspec/config.yaml) — spec-driven changes (OpenSpec 2.3.0): `/openspec-propose "idea"` starts one; project context and rules live in `openspec/config.yaml`
 - `docs/research/` — research notes (written separately; not part of the scaffold)
 
 ## Architecture rules
