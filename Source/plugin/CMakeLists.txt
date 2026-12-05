@@ -1,11 +1,15 @@
-# VST3 + Standalone shell around ethernauta_core. Metadata below is placeholder until the final
-# plugin identity is decided. JUCE comes from the root CMakeLists (local ETHERNAUTA_JUCE_DIR or pinned fetch).
+# VST3 + Standalone shell around ethernauta_core. JUCE comes from the root CMakeLists (local
+# ETHERNAUTA_JUCE_DIR or pinned fetch).
+# PLUGIN IDENTITY: COMPANY_NAME, PLUGIN_MANUFACTURER_CODE, PLUGIN_CODE and BUNDLE_ID feed the VST3
+# class ID and the host's saved-project recall. They are frozen like the parameter IDs: never change
+# them once a build has been released, or hosts will no longer find plugins in saved projects.
+# Not yet checked against other developers' registered codes (Apple's registry is not queryable).
 juce_add_plugin(EthernautaPlugin
-  COMPANY_NAME "Ethernauta"
-  PLUGIN_MANUFACTURER_CODE Ethn
-  PLUGIN_CODE Eth1
+  COMPANY_NAME "Alter"
+  PLUGIN_MANUFACTURER_CODE Altr
+  PLUGIN_CODE Ethn
   PRODUCT_NAME "Ethernauta"
-  BUNDLE_ID com.ethernauta.ethernauta
+  BUNDLE_ID com.alter.ethernauta
   FORMATS VST3 Standalone
   IS_SYNTH TRUE
   NEEDS_MIDI_INPUT FALSE
