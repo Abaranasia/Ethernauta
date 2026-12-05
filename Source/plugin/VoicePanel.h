@@ -11,9 +11,11 @@ public:
     void resized() override;
 
     // Shows this voice as linked to `sourceVoice` (zero-based) or unlinked (-1). While linked, the controls the
-    // link copies (waveform, tuning, degree, octave, snap, gain, pitch) are disabled and display the source's
+    // link copies (waveform, tuning, degree, octave, snap, gain, pitch, chord tone choir and note) are disabled and display the source's
     // values; the latch and the link selector stay editable. This only changes what is displayed: it never
     // writes a parameter, so the voice's own stored values come back when the link is removed.
+    // The Chord and Note selectors are additionally disabled whenever the tuning shown is not Chord Tone, so this
+    // is also the refresh to call when the voice's tuning changes.
     void showLinkSource(juce::AudioProcessorValueTreeState& apvts, int sourceVoice);
 
 private:
@@ -30,6 +32,12 @@ private:
     // enabled in every mode: Free, 12-TET and Just use it as the value to tune; only Degree ignores it.
     juce::ComboBox tuning_;
     juce::ComboBox degree_;
+    // Chord Tone tuning: which choir's chord (Chord 1 / Chord 2) and which note of it. Enabled only while the
+    // voice's (effective) tuning is Chord Tone and the voice is not a linked follower.
+    juce::ComboBox toneChord_;
+    juce::Label toneChordLabel_;
+    juce::ComboBox toneNote_;
+    juce::Label toneNoteLabel_;
     juce::Slider octave_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
     juce::Label octaveLabel_;
     // How strongly Just mode pulls the pitch onto the grid (0 = own pitch, 100 % = fully snapped).
@@ -48,6 +56,8 @@ private:
     std::unique_ptr<ButtonAttachment> latchAttachment_;
     std::unique_ptr<ComboAttachment> tuningAttachment_;
     std::unique_ptr<ComboAttachment> degreeAttachment_;
+    std::unique_ptr<ComboAttachment> toneChordAttachment_;
+    std::unique_ptr<ComboAttachment> toneNoteAttachment_;
     std::unique_ptr<SliderAttachment> octaveAttachment_;
     std::unique_ptr<SliderAttachment> snapAttachment_;
     std::unique_ptr<SliderAttachment> gainAttachment_;

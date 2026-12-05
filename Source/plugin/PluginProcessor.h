@@ -56,6 +56,8 @@ private:
         std::atomic<float>* octave = nullptr;
         std::atomic<float>* snap = nullptr;
         std::atomic<float>* link = nullptr;
+        std::atomic<float>* toneChord = nullptr;
+        std::atomic<float>* toneNote = nullptr;
     };
 
     // Presets saved before schema 2 know nothing about tuning: put those parameters at their defaults.
@@ -72,6 +74,8 @@ private:
     void resetLinkParametersToDefaults();
     // And for the chord on/off toggles, unknown to presets saved before schema 8 (both chords on).
     void resetChoirOnParametersToDefaults();
+    // And for the Chord Tone choices, unknown to presets saved before schema 9 (every voice on Chord 1, Note 1).
+    void resetToneParametersToDefaults();
 
     juce::AudioProcessorValueTreeState apvts_;
     std::array<VoiceParamPointers, ethernauta::plugin::kNumVoices> params_{};

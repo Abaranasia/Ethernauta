@@ -29,6 +29,8 @@ EthernautaAudioProcessor::EthernautaAudioProcessor()
         p.octave = apvts_.getRawParameterValue(parameterId(i, VoiceParam::Octave));
         p.snap = apvts_.getRawParameterValue(parameterId(i, VoiceParam::Snap));
         p.link = apvts_.getRawParameterValue(parameterId(i, VoiceParam::Link));
+        p.toneChord = apvts_.getRawParameterValue(parameterId(i, VoiceParam::ToneChord));
+        p.toneNote = apvts_.getRawParameterValue(parameterId(i, VoiceParam::ToneNote));
     }
     root_ = apvts_.getRawParameterValue(ethernauta::plugin::kRootParamId);
     snapHysteresis_ = apvts_.getRawParameterValue(ethernauta::plugin::kSnapHysteresisParamId);
@@ -91,6 +93,8 @@ void EthernautaAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         s.degree = p.degree->load(std::memory_order_relaxed);
         s.octave = p.octave->load(std::memory_order_relaxed);
         s.snap = p.snap->load(std::memory_order_relaxed);
+        s.toneChord = p.toneChord->load(std::memory_order_relaxed);
+        s.toneNote = p.toneNote->load(std::memory_order_relaxed);
         s.latch = p.latch->load(std::memory_order_relaxed) >= 0.5f;
         linkChoices[i] = static_cast<int>(std::lround(p.link->load(std::memory_order_relaxed)));
     }
@@ -111,6 +115,9 @@ void EthernautaAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         vt.degree = static_cast<int>(std::lround(s.degree));
         vt.octave = static_cast<int>(std::lround(s.octave));
         vt.snapStrength = static_cast<double>(s.snap);
+        // Chord Tone only: which choir's chord and which note (a note past the chord's size resolves to the root).
+        vt.toneChoir = std::clamp(static_cast<int>(std::lround(s.toneChord)), 0, ethernauta::plugin::kNumChoirs - 1);
+        vt.toneNote = std::clamp(static_cast<int>(std::lround(s.toneNote)), 0, ethernauta::plugin::kNumToneNoteChoices - 1);
         vt.snapHysteresisCents = snapHysteresis;
         // Both chords are global; chords fill the voices in order (only used in Choir mode).
         vt.choirChords[0] = chords[0];
@@ -178,6 +185,8 @@ void EthernautaAudioProcessor::setStateInformation(const void* data, int sizeInB
     if (savedVersion < 7) resetLinkParametersToDefaults();
     // Schema 8 added the chord toggles: an older preset has none, so both chords stay on, as it sounded.
     if (savedVersion < 8) resetChoirOnParametersToDefaults();
+    // Schema 9 added Chord Tone: an older preset has no chord/note choices, so every voice stays on Chord 1, Note 1.
+    if (savedVersion < 9) resetToneParametersToDefaults();
     apvts_.state.setProperty(kSchemaVersionKey, ethernauta::plugin::kStateSchemaVersion, nullptr);
 }
 
@@ -234,6 +243,15 @@ void EthernautaAudioProcessor::resetChoirOnParametersToDefaults()
 {
     for (const char* id : ethernauta::plugin::kChoirOnParamIds)
         if (auto* p = apvts_.getParameter(id)) p->setValueNotifyingHost(p->getDefaultValue());
+}
+
+void EthernautaAudioProcessor::resetToneParametersToDefaults()
+{
+    using ethernauta::plugin::parameterId;
+    using ethernauta::plugin::VoiceParam;
+    for (int i = 0; i < ethernauta::plugin::kNumVoices; ++i)
+        for (const auto which : {VoiceParam::ToneChord, VoiceParam::ToneNote})
+            if (auto* p = apvts_.getParameter(parameterId(i, which))) p->setValueNotifyingHost(p->getDefaultValue());
 }
 
 bool EthernautaAudioProcessor::allVoicesLatched() const noexcept

@@ -100,6 +100,11 @@ inline constexpr double choirRatio(ChoirChord chord, int member) noexcept
     return static_cast<double>(e.num) / static_cast<double>(e.den);
 }
 
+// Ratio above the root of note `note` (0 = root) of `chord`, for a free voice tuned to one chord tone
+// (TuningMode::ChordTone). Same sanitising contract as choirRatio(): an out-of-range chord counts as Major and
+// a note past the chord's size (or negative) resolves to the root (1/1). Pure, allocation-free, noexcept.
+inline constexpr double chordToneRatio(ChoirChord chord, int note) noexcept { return choirRatio(chord, note); }
+
 // The same interval in cents (1200 * log2(ratio)); same sanitising as choirRatio().
 inline double choirCents(ChoirChord chord, int member) noexcept { return ratioToCents(choirRatio(chord, member)); }
 

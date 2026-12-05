@@ -38,6 +38,8 @@ struct LinkedVoiceSettings {
     float degree = 0.0f;
     float octave = 0.0f;
     float snap = 0.0f;
+    float toneChord = 0.0f; // Chord Tone tuning: which choir's chord (0 = choir 1, 1 = choir 2)
+    float toneNote = 0.0f;  // Chord Tone tuning: which note of that chord (0 = root)
     bool latch = false; // per voice, never taken from the source
 };
 

@@ -77,7 +77,8 @@ TEST_CASE("Choir: frozen enum values and counts", "[choir]")
     STATIC_REQUIRE(static_cast<int>(et::TuningMode::Just) == 2);
     STATIC_REQUIRE(static_cast<int>(et::TuningMode::Degree) == 3);
     STATIC_REQUIRE(static_cast<int>(et::TuningMode::Choir) == 4);
-    STATIC_REQUIRE(et::kNumTuningModes == 5);
+    STATIC_REQUIRE(static_cast<int>(et::TuningMode::ChordTone) == 5); // appended after Choir
+    STATIC_REQUIRE(et::kNumTuningModes == 6);
 }
 
 TEST_CASE("Choir: exact ratios per chord and member", "[choir]")
@@ -507,4 +508,159 @@ TEST_CASE("Choir mode: the engine honours the chord on flags", "[choir][engine][
         t.choirOn[1] = false;
         for (int v = 0; v < 6; ++v) CHECK(e.targetHz(v, t, 150.0 + v) == 150.0 + v);
     }
+}
+
+// ---- Chord Tone: a free voice tuned to one note of a chord --------------------------------------------
+
+namespace {
+et::VoiceTuning chordTone(int toneChoir, int toneNote, int octave = 0)
+{
+    et::VoiceTuning t;
+    t.mode = et::TuningMode::ChordTone;
+    t.toneChoir = toneChoir;
+    t.toneNote = toneNote;
+    t.octave = octave;
+    return t;
+}
+} // namespace
+
+TEST_CASE("Chord tone ratio: every chord and note matches the literal table, out-of-range note is the root",
+          "[choir][tone]")
+{
+    for (int c = 0; c < kNumChords; ++c) {
+        for (int n = 0; n < kExpectedSize[c]; ++n) CHECK(et::chordToneRatio(kChords[c], n) == expectedRatio(c, n));
+        // A note past the chord's size (and a negative one) resolves to the root.
+        for (const int n : {kExpectedSize[c], 3, 4, 99, -1}) {
+            if (n < kExpectedSize[c] && n >= 0) continue;
+            INFO("chord " << c << " note " << n);
+            CHECK(et::chordToneRatio(kChords[c], n) == 1.0);
+        }
+    }
+    STATIC_REQUIRE(et::chordToneRatio(et::ChoirChord::Dom7, 3) == 7.0 / 4.0);
+}
+
+TEST_CASE("Chord Tone: frequency is root * ratio(chord, note) * 2^octave across chords, notes and octaves",
+          "[choir][tone][engine]")
+{
+    et::TuningEngine e;
+    e.setRoot(45.0);
+    const double root = e.rootHz();
+    for (int c = 0; c < kNumChords; ++c) {
+        for (int n = 0; n < 4; ++n) {
+            for (const int oct : {-3, -1, 0, 2, 3}) {
+                et::VoiceTuning t = chordTone(0, n, oct);
+                t.choirChords[0] = kChords[c];
+                // Not a Choir voice: the voice number (and so the positional slot) is irrelevant, pitch is ignored.
+                const int member = n < kExpectedSize[c] ? n : 0;
+                INFO("chord " << c << " note " << n << " octave " << oct);
+                CHECK(e.targetHz(5, t, 321.0) == Approx(root * expectedRatio(c, member) * std::exp2(oct)).epsilon(1e-12));
+            }
+        }
+    }
+}
+
+TEST_CASE("Chord Tone: choir 2 is selected by toneChoir 1 and the two choirs are independent", "[choir][tone][engine]")
+{
+    et::TuningEngine e;
+    e.setRoot(45.0);
+    const double root = e.rootHz();
+    et::VoiceTuning t = chordTone(1, 1);
+    t.choirChords[0] = et::ChoirChord::Major;
+    t.choirChords[1] = et::ChoirChord::Minor;
+    CHECK(e.targetHz(0, t, 1.0) == Approx(root * 6.0 / 5.0).epsilon(1e-12));
+    t.toneChoir = 0;
+    CHECK(e.targetHz(0, t, 1.0) == Approx(root * 5.0 / 4.0).epsilon(1e-12));
+    t.toneChoir = 7; // out of range counts as choir 1
+    CHECK(e.targetHz(0, t, 1.0) == Approx(root * 5.0 / 4.0).epsilon(1e-12));
+    t.toneChoir = -1;
+    CHECK(e.targetHz(0, t, 1.0) == Approx(root * 5.0 / 4.0).epsilon(1e-12));
+}
+
+TEST_CASE("Chord Tone: follows the chord's current type and keeps following when the chord is off",
+          "[choir][tone][engine]")
+{
+    et::TuningEngine e;
+    e.setRoot(45.0);
+    const double root = e.rootHz();
+    et::VoiceTuning t = chordTone(0, 3); // note 4
+    t.choirChords[0] = et::ChoirChord::Maj7;
+    CHECK(e.targetHz(5, t, 1.0) == Approx(root * 15.0 / 8.0).epsilon(1e-12));
+    t.choirChords[0] = et::ChoirChord::Dom7; // the chord type changed: the voice retunes
+    CHECK(e.targetHz(5, t, 1.0) == Approx(root * 7.0 / 4.0).epsilon(1e-12));
+    t.choirOn[0] = false; // the chord is switched off: the free voice keeps following it
+    CHECK(e.targetHz(5, t, 1.0) == Approx(root * 7.0 / 4.0).epsilon(1e-12));
+    t.choirOn[1] = false;
+    CHECK(e.targetHz(0, t, 1.0) == Approx(root * 7.0 / 4.0).epsilon(1e-12));
+}
+
+TEST_CASE("Chord Tone: a note beyond the chord's size resolves to the root", "[choir][tone][engine]")
+{
+    et::TuningEngine e;
+    e.setRoot(45.0);
+    const double root = e.rootHz();
+    et::VoiceTuning t = chordTone(0, 3, 1); // note 4 of a triad
+    t.choirChords[0] = et::ChoirChord::Major;
+    CHECK(e.targetHz(2, t, 1.0) == Approx(root * 2.0).epsilon(1e-12));
+    t.toneNote = 100;
+    CHECK(e.targetHz(2, t, 1.0) == Approx(root * 2.0).epsilon(1e-12));
+    t.toneNote = -5;
+    CHECK(e.targetHz(2, t, 1.0) == Approx(root * 2.0).epsilon(1e-12));
+}
+
+TEST_CASE("Chord Tone: a root change transposes the voice and an out-of-range voice index is safe",
+          "[choir][tone][engine]")
+{
+    et::TuningEngine e;
+    e.setRoot(45.0);
+    et::VoiceTuning t = chordTone(0, 2);
+    CHECK(e.targetHz(0, t, 1.0) == Approx(e.rootHz() * 1.5).epsilon(1e-12));
+    e.setRoot(52.0);
+    CHECK(e.targetHz(0, t, 1.0) == Approx(e.rootHz() * 1.5).epsilon(1e-12));
+    // Out-of-range voice indices fall back to the voice's own pitch, as for every mode.
+    CHECK(e.targetHz(-1, t, 222.0) == 222.0);
+    CHECK(e.targetHz(et::TuningEngine::kMaxVoices, t, 333.0) == 333.0);
+}
+
+TEST_CASE("Chord Tone drops the Just snap memory like Choir: a stale key is not held across it", "[choir][tone][engine]")
+{
+    et::TuningEngine e;
+    e.setRoot(45.0);
+    const double root = e.rootHz();
+    const double mid = 193.1568; // midpoint of 10/9 and 9/8 in cents (see the Choir memory test)
+    auto inputHz = [&](double cents) { return root * std::exp2(cents / 1200.0); };
+
+    et::VoiceTuning just;
+    just.mode = et::TuningMode::Just;
+    just.snapStrength = 1.0;
+    just.snapHysteresisCents = 3.0;
+
+    CHECK(e.targetHz(2, just, inputHz(mid - 1.0)) == Approx(root * 10.0 / 9.0).epsilon(1e-12));
+    // Entering Chord Tone on the same voice clears the memory (its own pitch is ignored there) ...
+    CHECK(e.targetHz(2, chordTone(0, 2), 1.0) == Approx(root * 1.5).epsilon(1e-12));
+    // ... so on the way back a fresh selection picks the nearest point, 9/8; a stale 10/9 would be held.
+    CHECK(e.targetHz(2, just, inputHz(mid + 1.0)) == Approx(root * 9.0 / 8.0).epsilon(1e-12));
+
+    // Control: without the Chord Tone call the same input is held on 10/9 by hysteresis.
+    et::TuningEngine held;
+    held.setRoot(45.0);
+    (void)held.targetHz(2, just, inputHz(mid - 1.0));
+    CHECK(held.targetHz(2, just, inputHz(mid + 1.0)) == Approx(root * 10.0 / 9.0).epsilon(1e-12));
+}
+
+TEST_CASE("Chord Tone does not disturb the other modes and is not affected by chord slots", "[choir][tone][engine]")
+{
+    et::TuningEngine e;
+    e.setRoot(45.0);
+    const double root = e.rootHz();
+    // A Choir voice and a Chord Tone voice side by side: the Choir voice uses its positional slot, the
+    // Chord Tone voice its chosen note, whatever slot its own index happens to occupy.
+    et::VoiceTuning choirT = choir(et::ChoirChord::Major);
+    et::VoiceTuning toneT = chordTone(0, 0);
+    toneT.choirChords[0] = et::ChoirChord::Major;
+    CHECK(e.targetHz(1, choirT, 1.0) == Approx(root * 5.0 / 4.0).epsilon(1e-12)); // slot: member 1
+    CHECK(e.targetHz(1, toneT, 1.0) == Approx(root).epsilon(1e-12));             // note 1 = root
+    et::VoiceTuning freeT;
+    CHECK(e.targetHz(0, freeT, 432.1) == 432.1);
+    (void)e.targetHz(0, toneT, 432.1);
+    CHECK(e.targetHz(0, freeT, 432.1) == 432.1);
 }

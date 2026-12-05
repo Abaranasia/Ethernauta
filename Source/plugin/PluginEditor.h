@@ -22,7 +22,7 @@ public:
 private:
     static constexpr int kNumPanels = ethernauta::plugin::kNumVoices;
     static constexpr int kPanelWidth = 160;
-    static constexpr int kPanelHeight = 530; // grew by the link row
+    static constexpr int kPanelHeight = 590; // grew by the link row and the Chord Tone Chord and Note rows
     static constexpr int kTopBarHeight = 40;
     static constexpr int kChoirBarHeight = 34; // second row: one chord selector per choir
     static constexpr int kMasterBarHeight = 34; // third row: Latch All button and master volume

@@ -22,6 +22,8 @@ std::string parameterId(int voiceIndex, VoiceParam which)
         case VoiceParam::Octave: suffix = "octave"; break;
         case VoiceParam::Snap: suffix = "snap"; break;
         case VoiceParam::Link: suffix = "link"; break;
+        case VoiceParam::ToneChord: suffix = "tonechord"; break;
+        case VoiceParam::ToneNote: suffix = "tonenote"; break;
     }
     return "v" + std::to_string(voiceIndex + 1) + "_" + suffix;
 }
@@ -87,7 +89,7 @@ void addVoiceTuningParameters(juce::AudioProcessorValueTreeState::ParameterLayou
     // Tuning: Free keeps the pitch parameter as it is (the default, so old behaviour is unchanged).
     layout.add(std::make_unique<juce::AudioParameterChoice>(
         juce::ParameterID{parameterId(voiceIndex, VoiceParam::Tuning), kTuningParameterVersion},
-        voiceName + " Tuning", juce::StringArray{"Free", "12-TET", "Just", "Degree", "Choir"}, 0));
+        voiceName + " Tuning", tuningModeNames(), 0));
 
     juce::StringArray degrees;
     for (int i = 0; i < kNumJustDegrees; ++i) {
@@ -170,6 +172,21 @@ void addChoirOnParameters(juce::AudioProcessorValueTreeState::ParameterLayout& l
             "Choir " + juce::String(choir + 1) + " On", true));
 }
 
+void addToneParameters(juce::AudioProcessorValueTreeState::ParameterLayout& layout)
+{
+    const juce::StringArray chords = toneChordNames();
+    const juce::StringArray notes = toneNoteNames();
+    for (int voiceIndex = 0; voiceIndex < kNumVoices; ++voiceIndex) {
+        const juce::String voiceName = "Voice " + juce::String(voiceIndex + 1);
+        layout.add(std::make_unique<juce::AudioParameterChoice>(
+            juce::ParameterID{parameterId(voiceIndex, VoiceParam::ToneChord), kToneParameterVersion},
+            voiceName + " Tone Chord", chords, 0));
+        layout.add(std::make_unique<juce::AudioParameterChoice>(
+            juce::ParameterID{parameterId(voiceIndex, VoiceParam::ToneNote), kToneParameterVersion},
+            voiceName + " Tone Note", notes, 0));
+    }
+}
+
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
 {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
@@ -185,6 +202,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     addMasterParameters(layout);
     addLinkParameters(layout);
     addChoirOnParameters(layout);
+    addToneParameters(layout);
     return layout;
 }
 

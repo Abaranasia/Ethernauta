@@ -8,8 +8,8 @@
 namespace ethernauta {
 
 // Order matches the plugin's "v{n}_tuning" choice indices; do not reorder.
-enum class TuningMode { Free = 0, EqualTempered = 1, Just = 2, Degree = 3, Choir = 4 };
-inline constexpr int kNumTuningModes = 5;
+enum class TuningMode { Free = 0, EqualTempered = 1, Just = 2, Degree = 3, Choir = 4, ChordTone = 5 };
+inline constexpr int kNumTuningModes = 6;
 
 inline constexpr int kMinOctaveOffset = -3;
 inline constexpr int kMaxOctaveOffset = 3;
@@ -28,6 +28,10 @@ struct VoiceTuning {
     ChoirChord choirChords[2] = {ChoirChord::Major, ChoirChord::Major};
     // Whether each choir is switched on (global). An off choir takes no voices (see resolveChoirSlot).
     bool choirOn[2] = {true, true};
+    // ChordTone mode only: which choir's chord the voice follows (0 = choir 1, 1 = choir 2; anything else
+    // counts as choir 1) and which note of it (0 = root). A note past the chord's size resolves to the root.
+    int toneChoir = 0;
+    int toneNote = 0;
 };
 
 // Computes each voice's target frequency from ONE shared root, never neighbour to neighbour, so
@@ -42,6 +46,8 @@ struct VoiceTuning {
 //   Choir          root * choirRatio(chord, member) * 2^octave, where the chord and member come from
 //                  resolveChoirSlot(choirChords[0], choirChords[1], voice, choirOn[0], choirOn[1]) (see Choir.h); ignores the
 //                  voice's own frequency. A voice in no chord falls back to Free (its own frequency).
+//   ChordTone      root * chordToneRatio(choirChords[toneChoir], toneNote) * 2^octave; ignores the voice's own
+//                  frequency, its slot and the chord on/off flags (it keeps following an off chord).
 //
 // Snapping has hysteresis: a voice leaves its current grid point only once another point is more than
 // the hysteresis closer (kHysteresisCents for 12-TET; VoiceTuning::snapHysteresisCents for Just),
