@@ -183,14 +183,17 @@ TEST_CASE("Snap parameters expose the documented ranges and defaults", "[plugin]
 TEST_CASE("Choir chord parameters expose the documented choices and defaults", "[plugin][params][choir]")
 {
     EthernautaAudioProcessor proc;
-    const char* const expectedNames[4] = {"Major", "Minor", "Septimal Minor", "Supermajor"};
+    // Append-only: the first four keep their indices; Sus2..Add9 were appended after them.
+    const char* const expectedNames[10] = {"Major", "Minor", "Septimal Minor", "Supermajor", "Sus2",
+                                           "Sus4",  "Maj7",  "Min7",           "Dom7",       "Add9"};
     for (const char* id : {"choir1_chord", "choir2_chord"}) {
         INFO(id);
         const auto& chord = param(proc, id);
-        CHECK(chord.getNumSteps() == 4);
+        CHECK(chord.getNumSteps() == 10);
+        CHECK(ethernauta::kNumChoirChords == 10);
         CHECK(chord.convertFrom0to1(chord.getDefaultValue()) == 0.0f); // Major
         CHECK(raw(proc, id) == 0.0f);
-        for (int i = 0; i < 4; ++i)
+        for (int i = 0; i < 10; ++i)
             CHECK(chord.getText(chord.convertTo0to1(static_cast<float>(i)), 32) == expectedNames[i]);
     }
 }

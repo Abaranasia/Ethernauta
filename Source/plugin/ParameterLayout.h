@@ -72,14 +72,15 @@ inline constexpr float kRootDefaultNote = 45.0f; // A2 = 110 Hz
 inline constexpr const char* kSnapHysteresisParamId = "snap_hysteresis";
 inline constexpr float kSnapHysteresisMaxCents = 50.0f;
 
-// Choir chord per choir (a choir is three voices tuned as a triad from the shared root; voices 1-3
-// read choir 1, voices 4-6 choir 2). Choices follow ethernauta::ChoirChord, default Major. A voice
-// follows its choir's chord only while its tuning is set to Choir (the last "v{n}_tuning" choice).
+// Choir chord per choir (a choir is a chord tuned from the shared root; chords fill the voices in order,
+// see ethernauta::resolveChoirSlot: two triads = voices 1-3 and 4-6). Choices follow
+// ethernauta::ChoirChord (append-only), default Major. A voice follows its choir's chord only while its
+// tuning is set to Choir (the last "v{n}_tuning" choice) and it sits inside a chord slot.
 inline constexpr const char* kChoir1ChordParamId = "choir1_chord";
 inline constexpr const char* kChoir2ChordParamId = "choir2_chord";
 inline constexpr int kNumChoirs = 2;
-static_assert(kNumVoices == kNumChoirs * ethernauta::kChoirSize, "each choir has ethernauta::kChoirSize voices");
-// Chord parameter ID per choir; the choir of a zero-based voice index is voiceIndex / kChoirSize.
+static_assert(kNumVoices == ethernauta::kChoirVoices, "the chords are laid over every voice");
+// Chord parameter ID per choir; the choir of a voice comes from ethernauta::resolveChoirSlot.
 inline constexpr const char* kChoirChordParamIds[kNumChoirs] = {kChoir1ChordParamId, kChoir2ChordParamId};
 
 // Choir member drift depth in cents (0..ethernauta::kMaxDriftCents, default 0 = off). Global: every
@@ -108,8 +109,8 @@ inline juce::StringArray voiceLinkNames()
 
 // Display names of the chord choices, in ethernauta::ChoirChord order (shared by the parameter layout
 // and the editor's selectors).
-inline constexpr const char* kChoirChordNames[ethernauta::kNumChoirChords] = {"Major", "Minor", "Septimal Minor",
-                                                                              "Supermajor"};
+inline constexpr const char* kChoirChordNames[ethernauta::kNumChoirChords] = {
+    "Major", "Minor", "Septimal Minor", "Supermajor", "Sus2", "Sus4", "Maj7", "Min7", "Dom7", "Add9"};
 inline juce::StringArray choirChordNames()
 {
     juce::StringArray names;

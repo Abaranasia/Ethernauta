@@ -51,7 +51,8 @@ private:
     juce::Label snapHysteresisLabel_;
     juce::Slider snapHysteresis_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
 
-    // Choir 1 = voices 1-3, choir 2 = voices 4-6; each picks the chord its Choir-tuned voices sing.
+    // Chords fill the voices in order (two triads: choir 1 = voices 1-3, choir 2 = voices 4-6); each selector
+    // picks the chord its Choir-tuned voices sing.
     std::array<juce::Label, ethernauta::plugin::kNumChoirs> choirLabels_;
     std::array<juce::ComboBox, ethernauta::plugin::kNumChoirs> choirChords_;
     // Slow per-member pitch drift of the Choir-tuned voices (global depth in cents).
