@@ -22,7 +22,7 @@ public:
 private:
     static constexpr int kNumPanels = ethernauta::plugin::kNumVoices;
     static constexpr int kPanelWidth = 160;
-    static constexpr int kPanelHeight = 590; // grew by the link row and the Chord Tone Chord and Note rows
+    static constexpr int kPanelHeight = 626; // grew by the link row, the Chord Tone Chord and Note rows and the chord role badge
     static constexpr int kTopBarHeight = 40;
     static constexpr int kChoirBarHeight = 34; // second row: one chord selector per choir
     static constexpr int kMasterBarHeight = 34; // third row: Latch All button and master volume
@@ -42,7 +42,7 @@ private:
     // Resolves every voice's link from the stored link choices and tells each panel whether to lock and
     // show its source's values. Display only: it never writes a parameter.
     void refreshLinks();
-    // Every parameter id the listener watches (the six latches and all link-related ones).
+    // Every parameter id the listener watches (the six latches, all link-related ones and the chord and chord on/off parameters the badges show).
     static std::vector<juce::String> watchedParameterIds();
 
     EthernautaAudioProcessor& processor_;
