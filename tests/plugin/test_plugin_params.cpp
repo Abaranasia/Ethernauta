@@ -862,3 +862,178 @@ TEST_CASE("A follower of a Chord Tone voice locks the Chord and Note selectors a
     setPlain(proc, voiceId(1, "link"), 1.0f);
     CHECK_FALSE(c.toneNote->isEnabled());
 }
+
+// ---- Chord role badge (slice 3 of 3): display only, derived from the effective settings ----
+
+namespace {
+ChordRoleBadge* badgeOf(VoicePanel& panel)
+{
+    for (auto* child : panel.getChildren())
+        if (auto* badge = dynamic_cast<ChordRoleBadge*>(child)) return badge;
+    return nullptr;
+}
+
+// The badge texts, written out literally (arrow U+2192, middle dot U+00B7) so they do not depend on the code under test.
+juce::String memberText(int choir, int note)
+{
+    return "Chord " + juce::String(choir) + " " + juce::String::fromUTF8("\xc2\xb7") + " Note " + juce::String(note);
+}
+juce::String followText(int choir, int note, bool off = false)
+{
+    return juce::String::fromUTF8("\xe2\x86\x92") + " " + memberText(choir, note) + (off ? " (off)" : "");
+}
+
+constexpr float kTuningChoir = 4.0f;
+constexpr float kTuningChordTone = 5.0f;
+constexpr float kChordMaj7 = 6.0f;
+
+juce::String badgeText(juce::AudioProcessorEditor& editor, int voice)
+{
+    auto* badge = badgeOf(*panelOf(editor, voice));
+    REQUIRE(badge != nullptr);
+    return badge->getText();
+}
+} // namespace
+
+TEST_CASE("Every voice panel has a chord role badge inside the panel and clear of every other child",
+          "[plugin][editor][badge]")
+{
+    EthernautaAudioProcessor proc;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    for (int v = 0; v < ep::kNumVoices; ++v) {
+        auto* panel = panelOf(*editor, v);
+        REQUIRE(panel != nullptr);
+        auto* badge = badgeOf(*panel);
+        REQUIRE(badge != nullptr);
+        CHECK(badge->isVisible());
+        CHECK_FALSE(badge->getBounds().isEmpty());
+        CHECK(badge->getHeight() >= 24);
+        CHECK(panel->getLocalBounds().contains(badge->getBounds()));
+        for (auto* other : panel->getChildren()) {
+            if (other == badge) continue;
+            INFO("overlaps a sibling");
+            CHECK_FALSE(badge->getBounds().intersects(other->getBounds()));
+        }
+        CHECK(badge->getText() == "Free"); // default tuning is Free
+    }
+}
+
+TEST_CASE("Choir voices show their chord and member number in a 3+3 layout", "[plugin][editor][badge]")
+{
+    EthernautaAudioProcessor proc;
+    for (int v = 0; v < ep::kNumVoices; ++v) setPlain(proc, voiceId(v, "tuning"), kTuningChoir);
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    for (int v = 0; v < ep::kNumVoices; ++v) CHECK(badgeText(*editor, v) == memberText(v / 3 + 1, v % 3 + 1));
+}
+
+TEST_CASE("Choir voices show the in-order fill of a 4+2 layout, and leftovers show Free", "[plugin][editor][badge]")
+{
+    EthernautaAudioProcessor proc;
+    for (int v = 0; v < ep::kNumVoices; ++v) setPlain(proc, voiceId(v, "tuning"), kTuningChoir);
+    setPlain(proc, "choir1_chord", kChordMaj7);
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    const int choir[6] = {1, 1, 1, 1, 2, 2};
+    const int note[6] = {1, 2, 3, 4, 1, 2};
+    for (int v = 0; v < ep::kNumVoices; ++v) CHECK(badgeText(*editor, v) == memberText(choir[v], note[v]));
+
+    // Choir 2 off: voices 5 and 6 fall back to their own pitch and say so.
+    setPlain(proc, "choir2_on", 0.0f);
+    for (int v = 4; v < ep::kNumVoices; ++v) {
+        CHECK(badgeText(*editor, v) == "Free");
+        CHECK(badgeOf(*panelOf(*editor, v))->getTooltip() == "No chord slot: playing own pitch");
+    }
+    CHECK(badgeText(*editor, 3) == memberText(1, 4));
+}
+
+TEST_CASE("Chord Tone voices show the followed chord and the effective note, with (off) for an off chord",
+          "[plugin][editor][badge]")
+{
+    EthernautaAudioProcessor proc;
+    setPlain(proc, voiceId(2, "tuning"), kTuningChordTone);
+    setPlain(proc, voiceId(2, "tonechord"), 0.0f);
+    setPlain(proc, voiceId(2, "tonenote"), 2.0f);
+    setPlain(proc, voiceId(5, "tuning"), kTuningChordTone);
+    setPlain(proc, voiceId(5, "tonechord"), 1.0f);
+    setPlain(proc, voiceId(5, "tonenote"), 3.0f); // Note 4 of a triad resolves to the root
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    CHECK(badgeText(*editor, 2) == followText(1, 3));
+    CHECK(badgeText(*editor, 5) == followText(2, 1));
+    setPlain(proc, "choir2_chord", kChordMaj7);
+    CHECK(badgeText(*editor, 5) == followText(2, 4)); // now the chord has a fourth note
+    setPlain(proc, "choir1_on", 0.0f);
+    CHECK(badgeText(*editor, 2) == followText(1, 3, true));
+    CHECK(badgeText(*editor, 5) == followText(2, 4));
+    setPlain(proc, "choir1_on", 1.0f);
+    CHECK(badgeText(*editor, 2) == followText(1, 3));
+}
+
+TEST_CASE("Other tuning modes show Free", "[plugin][editor][badge]")
+{
+    EthernautaAudioProcessor proc;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    for (const float mode : {0.0f, 1.0f, 2.0f, 3.0f}) {
+        for (int v = 0; v < ep::kNumVoices; ++v) {
+            setPlain(proc, voiceId(v, "tuning"), mode);
+            CHECK(badgeText(*editor, v) == "Free");
+        }
+    }
+}
+
+TEST_CASE("The badge updates when the chord, the chord toggle or the tuning changes", "[plugin][editor][badge]")
+{
+    EthernautaAudioProcessor proc;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    CHECK(badgeText(*editor, 3) == "Free");
+    setPlain(proc, voiceId(3, "tuning"), kTuningChoir);
+    CHECK(badgeText(*editor, 3) == memberText(2, 1));
+    setPlain(proc, "choir1_chord", kChordMaj7); // choir 1 grows to four voices, pushing voice 4 into choir 1
+    CHECK(badgeText(*editor, 3) == memberText(1, 4));
+    setPlain(proc, "choir1_chord", 0.0f);
+    CHECK(badgeText(*editor, 3) == memberText(2, 1));
+    setPlain(proc, "choir1_on", 0.0f); // choir 2 now starts at voice 1 and takes voices 1-3: voice 4 is left over
+    CHECK(badgeText(*editor, 3) == "Free");
+    setPlain(proc, voiceId(0, "tuning"), kTuningChoir);
+    CHECK(badgeText(*editor, 0) == memberText(2, 1));
+    setPlain(proc, "choir1_on", 1.0f);
+    CHECK(badgeText(*editor, 0) == memberText(1, 1));
+    CHECK(badgeText(*editor, 3) == memberText(2, 1));
+}
+
+TEST_CASE("A linked follower shows the badge for its own slot with the source's tuning", "[plugin][editor][badge][link]")
+{
+    EthernautaAudioProcessor proc;
+    setPlain(proc, voiceId(0, "tuning"), kTuningChoir); // the source is Choir; voice 5 itself is Free
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    CHECK(badgeText(*editor, 4) == "Free");
+    setPlain(proc, voiceId(4, "link"), 1.0f); // voice 5 follows V1: its own position is choir 2, member 2
+    CHECK(badgeText(*editor, 4) == memberText(2, 2));
+    // A source that is Chord Tone: the follower shows the source's chord and note.
+    setPlain(proc, voiceId(0, "tuning"), kTuningChordTone);
+    setPlain(proc, voiceId(0, "tonechord"), 1.0f);
+    setPlain(proc, voiceId(0, "tonenote"), 2.0f);
+    CHECK(badgeText(*editor, 4) == followText(2, 3));
+    // The source's own badge is unaffected by the follower.
+    CHECK(badgeText(*editor, 0) == followText(2, 3));
+    setPlain(proc, voiceId(4, "link"), 0.0f);
+    CHECK(badgeText(*editor, 4) == "Free");
+}
+
+TEST_CASE("Badge colours: one per chord, distinct from each other and from Free; text carries the meaning",
+          "[plugin][editor][badge]")
+{
+    EthernautaAudioProcessor proc;
+    setPlain(proc, voiceId(0, "tuning"), kTuningChoir);              // Chord 1 member
+    setPlain(proc, voiceId(3, "tuning"), kTuningChoir);              // Chord 2 member
+    setPlain(proc, voiceId(1, "tuning"), kTuningChordTone);          // follows chord 1
+    setPlain(proc, voiceId(2, "tuning"), kTuningChordTone);
+    setPlain(proc, voiceId(2, "tonechord"), 1.0f);                   // follows chord 2
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    auto accent = [&editor](int v) { return badgeOf(*panelOf(*editor, v))->getAccent(); };
+    CHECK(accent(0) != accent(3));
+    CHECK(accent(0) != accent(5)); // voice 6 is Free
+    CHECK(accent(3) != accent(5));
+    CHECK(accent(1) == accent(0));
+    CHECK(accent(2) == accent(3));
+    // Screen readers get the same text as the badge shows.
+    for (int v = 0; v < 4; ++v) CHECK(badgeOf(*panelOf(*editor, v))->getTitle() == badgeText(*editor, v));
+}

@@ -35,7 +35,8 @@ add_executable(ethernauta_tests
   test_snap.cpp
   test_choir.cpp
   test_choir_drift.cpp
-  test_voice_link.cpp)
+  test_voice_link.cpp
+  test_chord_role.cpp)
 target_include_directories(ethernauta_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 find_package(Threads REQUIRED)
 target_link_libraries(ethernauta_tests PRIVATE ethernauta_core Catch2::Catch2WithMain Threads::Threads)

@@ -16,6 +16,58 @@ void setupCaption(juce::Component& parent, juce::Label& label, const juce::Strin
 }
 } // namespace
 
+juce::String chordRoleText(const ethernauta::VoiceChordRole& role)
+{
+    using Kind = ethernauta::VoiceChordRole::Kind;
+    if (role.kind == Kind::Free) return "Free";
+    // U+00B7 middle dot and U+2192 arrow, as UTF-8 escapes so the source stays ASCII.
+    juce::String text = "Chord " + juce::String(role.choir + 1) + " " + juce::String::fromUTF8("\xc2\xb7") + " Note "
+                        + juce::String(role.note + 1);
+    if (role.kind == Kind::Member) return text;
+    text = juce::String::fromUTF8("\xe2\x86\x92") + " " + text;
+    return role.chordIsOff ? text + " (off)" : text;
+}
+
+ChordRoleBadge::ChordRoleBadge()
+{
+    setJustificationType(juce::Justification::centred);
+    setFont(juce::FontOptions(12.0f, juce::Font::bold));
+    setBorderSize(juce::BorderSize<int>(1, 4, 1, 4));
+    setInterceptsMouseClicks(false, false);
+    setRole({}, false);
+}
+
+void ChordRoleBadge::setRole(const ethernauta::VoiceChordRole& role, bool choirTuned)
+{
+    using Kind = ethernauta::VoiceChordRole::Kind;
+    namespace colours = ethernauta::plugin::badgecolours;
+    const juce::uint32 argb = role.kind == Kind::Free ? colours::kFree : (role.choir == 1 ? colours::kChord2 : colours::kChord1);
+    const auto text = chordRoleText(role);
+    // A Choir-tuned voice that is Free sits in no chord slot (worth explaining); other tunings are simply not chords.
+    juce::String hint = choirTuned ? "No chord slot: playing own pitch" : "Not tied to a chord";
+    if (role.kind == Kind::Member)
+        hint = "Plays member " + juce::String(role.note + 1) + " of chord " + juce::String(role.choir + 1);
+    else if (role.kind == Kind::FollowsNote)
+        hint = "Follows note " + juce::String(role.note + 1) + " of chord " + juce::String(role.choir + 1)
+               + (role.chordIsOff ? " (chord switched off)" : "");
+    accent_ = juce::Colour(argb);
+    setText(text, juce::dontSendNotification);
+    setTooltip(hint);
+    setTitle(text);
+    setDescription(hint);
+    repaint();
+}
+
+void ChordRoleBadge::paint(juce::Graphics& g)
+{
+    const auto box = getLocalBounds().toFloat().reduced(0.5f);
+    g.setColour(accent_.withAlpha(0.25f));
+    g.fillRoundedRectangle(box, 5.0f);
+    g.setColour(accent_);
+    g.drawRoundedRectangle(box, 5.0f, 1.5f);
+    juce::Label::paint(g);
+}
+
 VoicePanel::VoicePanel(juce::AudioProcessorValueTreeState& apvts, int voiceIndex) : voiceIndex_(voiceIndex)
 {
     using ethernauta::plugin::parameterId;
@@ -25,6 +77,7 @@ VoicePanel::VoicePanel(juce::AudioProcessorValueTreeState& apvts, int voiceIndex
     title_.setJustificationType(juce::Justification::centred);
     title_.setFont(juce::FontOptions(16.0f, juce::Font::bold));
     addAndMakeVisible(title_);
+    addAndMakeVisible(chordBadge_);
 
     // Item IDs are 1-based (0 means "no selection"); the attachment maps them to choice indices.
     for (int i = 0; i < ethernauta::kNumWaveforms; ++i)
@@ -100,6 +153,7 @@ void VoicePanel::showLinkSource(juce::AudioProcessorValueTreeState& apvts, int s
     const bool toneActive = !locked && juce::roundToInt(plain(VoiceParam::Tuning)) == ethernauta::plugin::kTuningChordToneIndex;
     toneChord_.setEnabled(toneActive);
     toneNote_.setEnabled(toneActive);
+    refreshChordBadge(apvts, shown);
 
     // While linked show the source's values; on the way back show this voice's own stored values again
     // (the attachments only push changes, so the controls are refreshed here by hand). Otherwise the
@@ -119,6 +173,25 @@ void VoicePanel::showLinkSource(juce::AudioProcessorValueTreeState& apvts, int s
     linkLocked_ = locked;
 }
 
+void VoicePanel::refreshChordBadge(juce::AudioProcessorValueTreeState& apvts, int shownVoice)
+{
+    using ethernauta::plugin::parameterId;
+    using ethernauta::plugin::VoiceParam;
+    auto plainInt = [&apvts](const juce::String& id) {
+        return juce::roundToInt(apvts.getRawParameterValue(id)->load());
+    };
+    // Tuning and tone settings come from the voice that is shown (the source while linked); the chord slot is
+    // always this voice's own position.
+    const auto mode = static_cast<ethernauta::TuningMode>(plainInt(parameterId(shownVoice, VoiceParam::Tuning)));
+    namespace ep = ethernauta::plugin;
+    const auto role = ethernauta::describeVoiceChordRole(
+        voiceIndex_, mode, static_cast<ethernauta::ChoirChord>(plainInt(ep::kChoirChordParamIds[0])),
+        static_cast<ethernauta::ChoirChord>(plainInt(ep::kChoirChordParamIds[1])), plainInt(ep::kChoirOnParamIds[0]) != 0,
+        plainInt(ep::kChoirOnParamIds[1]) != 0, plainInt(parameterId(shownVoice, VoiceParam::ToneChord)),
+        plainInt(parameterId(shownVoice, VoiceParam::ToneNote)));
+    chordBadge_.setRole(role, mode == ethernauta::TuningMode::Choir);
+}
+
 void VoicePanel::paint(juce::Graphics& g)
 {
     g.setColour(juce::Colours::white.withAlpha(0.06f));
@@ -129,6 +202,8 @@ void VoicePanel::resized()
 {
     auto area = getLocalBounds().reduced(10);
     title_.setBounds(area.removeFromTop(24));
+    area.removeFromTop(4);
+    chordBadge_.setBounds(area.removeFromTop(kBadgeHeight));
     area.removeFromTop(6);
     waveform_.setBounds(area.removeFromTop(26));
     area.removeFromTop(6);
