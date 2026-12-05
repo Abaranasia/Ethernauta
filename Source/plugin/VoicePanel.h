@@ -51,6 +51,8 @@ public:
     // Height of the chord role badge row: two lines of 12 pt text (the longest text, "-> Chord 1 . Note 3 (off)",
     // does not fit one line in the 140 px inside the panel).
     static constexpr int kBadgeHeight = 32;
+    // Height of the caption above the Tuning and Degree combos.
+    static constexpr int kCaptionHeight = 16;
 
 private:
     // Re-derives the chord role badge from the parameters; `shownVoice` supplies the tuning and tone settings.
@@ -69,7 +71,9 @@ private:
     // Tuning: mode and degree are choice parameters, the octave an integer slider. The pitch dial stays
     // enabled in every mode: Free, 12-TET and Just use it as the value to tune; only Degree ignores it.
     juce::ComboBox tuning_;
+    juce::Label tuningLabel_;
     juce::ComboBox degree_;
+    juce::Label degreeLabel_;
     // Chord Tone tuning: which choir's chord (Chord 1 / Chord 2) and which note of it. Enabled only while the
     // voice's (effective) tuning is Chord Tone and the voice is not a linked follower.
     juce::ComboBox toneChord_;

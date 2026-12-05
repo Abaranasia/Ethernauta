@@ -93,16 +93,22 @@ VoicePanel::VoicePanel(juce::AudioProcessorValueTreeState& apvts, int voiceIndex
     setupCaption(*this, linkLabel_, "Link");
 
     tuning_.addItemList(ethernauta::plugin::tuningModeNames(), 1);
+    tuning_.setTooltip("How this voice is tuned. 'In chord' makes it play a member of chord 1 or 2, by voice order.");
     addAndMakeVisible(tuning_);
+    setupCaption(*this, tuningLabel_, "Tuning");
+    setupCaption(*this, degreeLabel_, "Degree");
     for (int i = 0; i < ethernauta::kNumJustDegrees; ++i) {
         const auto& d = ethernauta::kJustTable[i];
         degree_.addItem(juce::String(d.num) + "/" + juce::String(d.den) + " " + d.name, i + 1);
     }
     addAndMakeVisible(degree_);
+    const juce::String toneTip = "Which chord and which note this voice follows. Active when Tuning is Chord Tone.";
     toneChord_.addItemList(ethernauta::plugin::toneChordNames(), 1);
+    toneChord_.setTooltip(toneTip);
     addAndMakeVisible(toneChord_);
     setupCaption(*this, toneChordLabel_, "Chord");
     toneNote_.addItemList(ethernauta::plugin::toneNoteNames(), 1);
+    toneNote_.setTooltip(toneTip);
     addAndMakeVisible(toneNote_);
     setupCaption(*this, toneNoteLabel_, "Note");
     // Until the first showLinkSource() call (the editor makes one) the voice is unlinked on its own tuning.
@@ -214,8 +220,10 @@ void VoicePanel::resized()
     link_.setBounds(linkRow);
     area.removeFromTop(8);
 
+    tuningLabel_.setBounds(area.removeFromTop(kCaptionHeight));
     tuning_.setBounds(area.removeFromTop(26));
     area.removeFromTop(4);
+    degreeLabel_.setBounds(area.removeFromTop(kCaptionHeight));
     degree_.setBounds(area.removeFromTop(26));
     area.removeFromTop(4);
     auto toneChordRow = area.removeFromTop(26);

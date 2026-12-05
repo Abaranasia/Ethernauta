@@ -22,9 +22,10 @@ public:
 private:
     static constexpr int kNumPanels = ethernauta::plugin::kNumVoices;
     static constexpr int kPanelWidth = 160;
-    static constexpr int kPanelHeight = 626; // grew by the link row, the Chord Tone Chord and Note rows and the chord role badge
+    static constexpr int kPanelHeight = 658; // grew by the link row, the Chord Tone Chord and Note rows, the chord role badge and the Tuning/Degree captions
     static constexpr int kTopBarHeight = 40;
-    static constexpr int kChoirBarHeight = 34; // second row: one chord selector per choir
+    static constexpr int kChoirBarHeight = 34; // second row: one chord selector per chord
+    static constexpr int kHintHeight = 20;     // one dimmed hint line under the chord row
     static constexpr int kMasterBarHeight = 34; // third row: Latch All button and master volume
     static constexpr int kMargin = 10;
 
@@ -58,6 +59,8 @@ private:
     std::array<juce::ComboBox, ethernauta::plugin::kNumChoirs> choirChords_;
     // One On toggle per chord: an off chord takes no voices (the other chord then fills from voice 1).
     std::array<juce::ToggleButton, ethernauta::plugin::kNumChoirs> choirOn_;
+    // Explains how a voice joins a chord (shown under the chord row).
+    juce::Label chordHint_;
     // Slow per-member pitch drift of the Choir-tuned voices (global depth in cents).
     juce::Label choirDriftLabel_;
     juce::Slider choirDrift_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
@@ -66,6 +69,9 @@ private:
     juce::TextButton latchAll_{"Latch All"};
     juce::Label masterLabel_;
     juce::Slider master_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
+
+    // Owned by the editor so tooltips (badge, selectors) show; without a TooltipWindow none ever appears.
+    juce::TooltipWindow tooltipWindow_{this, 600};
 
     std::array<std::unique_ptr<VoicePanel>, kNumPanels> panels_;
     std::unique_ptr<SliderAttachment> rootAttachment_; // after the slider it points at
