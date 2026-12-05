@@ -25,19 +25,28 @@ EthernautaEditor::EthernautaEditor(EthernautaAudioProcessor& processor)
         processor.getValueTreeState(), ethernauta::plugin::kSnapHysteresisParamId, snapHysteresis_);
 
     for (std::size_t c = 0; c < choirLabels_.size(); ++c) {
-        choirLabels_[c].setText("Choir " + juce::String(static_cast<int>(c) + 1), juce::dontSendNotification);
+        const juce::String n(static_cast<int>(c) + 1);
+        choirLabels_[c].setText("Chord " + n, juce::dontSendNotification);
         choirLabels_[c].setFont(juce::FontOptions(14.0f));
         addAndMakeVisible(choirLabels_[c]);
         // Item IDs are 1-based; the attachment maps them to the choice indices (Major first).
         choirChords_[c].addItemList(ethernauta::plugin::choirChordNames(), 1);
+        choirChords_[c].setTooltip("Chord " + n + " chord type: voices set to 'In chord' fill it in order");
         addAndMakeVisible(choirChords_[c]);
         choirChordAttachments_[c] =
             std::make_unique<ComboAttachment>(processor.getValueTreeState(), ethernauta::plugin::kChoirChordParamIds[c], choirChords_[c]);
         choirOn_[c].setButtonText("On");
+        choirOn_[c].setTooltip("Chord " + n + " on/off: an off chord takes no voices");
         addAndMakeVisible(choirOn_[c]);
         choirOnAttachments_[c] =
             std::make_unique<ButtonAttachment>(processor.getValueTreeState(), ethernauta::plugin::kChoirOnParamIds[c], choirOn_[c]);
     }
+
+    chordHint_.setText("Set a voice's Tuning to 'In chord' to join a chord. Chord 1 takes the first voices, then chord 2, in order.",
+                       juce::dontSendNotification);
+    chordHint_.setFont(juce::FontOptions(12.0f));
+    chordHint_.setColour(juce::Label::textColourId, juce::Colours::white.withAlpha(0.55f));
+    addAndMakeVisible(chordHint_);
 
     choirDriftLabel_.setText("Drift", juce::dontSendNotification);
     choirDriftLabel_.setFont(juce::FontOptions(14.0f));
@@ -73,7 +82,7 @@ EthernautaEditor::EthernautaEditor(EthernautaAudioProcessor& processor)
     }
     refreshLinks();
     setSize(kPanelWidth * kNumPanels + 2 * kMargin,
-            kTopBarHeight + kChoirBarHeight + kMasterBarHeight + kPanelHeight + 2 * kMargin);
+            kTopBarHeight + kChoirBarHeight + kHintHeight + kMasterBarHeight + kPanelHeight + 2 * kMargin);
 }
 
 EthernautaEditor::~EthernautaEditor()
@@ -161,6 +170,7 @@ void EthernautaEditor::resized()
     // Drift fills the rest of the second row: 960 - 2 * 310 = 340 px left, enough for the label and slider.
     choirDriftLabel_.setBounds(choirBar.removeFromLeft(50));
     choirDrift_.setBounds(choirBar.removeFromLeft(280));
+    chordHint_.setBounds(area.removeFromTop(kHintHeight));
     // Third row: Latch All, then the master volume.
     auto masterBar = area.removeFromTop(kMasterBarHeight);
     latchAll_.setBounds(masterBar.removeFromLeft(140).reduced(0, 4));

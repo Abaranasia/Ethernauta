@@ -155,7 +155,7 @@ inline juce::StringArray toneNoteNames()
 // parameter layout and the voice panel).
 inline juce::StringArray tuningModeNames()
 {
-    return juce::StringArray{"Free", "12-TET", "Just", "Degree", "Choir", "Chord Tone"};
+    return juce::StringArray{"Free", "12-TET", "Just", "Degree", "In chord", "Chord Tone"};
 }
 
 // UI/automation range of the pitch parameter (MIDI notes); the core accepts a wider range.

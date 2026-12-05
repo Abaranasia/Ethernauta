@@ -143,7 +143,7 @@ TEST_CASE("Tuning parameters expose the documented ranges and defaults", "[plugi
         CHECK(tuning.getText(tuning.convertTo0to1(1.0f), 32) == "12-TET");
         CHECK(tuning.getText(tuning.convertTo0to1(2.0f), 32) == "Just");
         CHECK(tuning.getText(tuning.convertTo0to1(3.0f), 32) == "Degree");
-        CHECK(tuning.getText(tuning.convertTo0to1(4.0f), 32) == "Choir"); // appended: 0..3 keep their meaning
+        CHECK(tuning.getText(tuning.convertTo0to1(4.0f), 32) == "In chord"); // appended: 0..3 keep their meaning
         CHECK(tuning.getText(tuning.convertTo0to1(5.0f), 32) == "Chord Tone"); // appended after Choir
 
         const auto& degree = param(proc, voiceId(v, "degree"));
@@ -586,7 +586,7 @@ TEST_CASE("Every voice panel offers all six tuning modes, including Choir and Ch
             auto* combo = dynamic_cast<juce::ComboBox*>(inner);
             if (combo == nullptr || combo->getNumItems() != 6 || combo->getItemText(0) != "Free") continue;
             ++tuningCombos;
-            CHECK(combo->getItemText(4) == "Choir");
+            CHECK(combo->getItemText(4) == "In chord");
             CHECK(combo->getItemText(5) == "Chord Tone");
         }
         CHECK(tuningCombos == 1);
@@ -651,6 +651,68 @@ struct CountingListener : juce::AudioProcessorValueTreeState::Listener {
 };
 
 } // namespace
+
+TEST_CASE("The editor names chords consistently, captions the tuning controls and shows tooltips",
+          "[plugin][editor][clarity]")
+{
+    EthernautaAudioProcessor proc;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    REQUIRE(editor != nullptr);
+
+    auto hasLabel = [](juce::Component& parent, const juce::String& text) {
+        for (auto* child : parent.getChildren())
+            if (auto* label = dynamic_cast<juce::Label*>(child))
+                if (label->getText() == text) return true;
+        return false;
+    };
+    auto hasVisibleLabelStartingWith = [](juce::Component& parent, const juce::String& text) {
+        for (auto* child : parent.getChildren())
+            if (auto* label = dynamic_cast<juce::Label*>(child))
+                if (label->getText().startsWith(text)) return label->isVisible();
+        return false;
+    };
+
+    // Header: the same word everywhere ("Chord", never "Choir"), plus a one-line hint inside the window.
+    CHECK(hasLabel(*editor, "Chord 1"));
+    CHECK(hasLabel(*editor, "Chord 2"));
+    CHECK_FALSE(hasLabel(*editor, "Choir 1"));
+    CHECK(hasVisibleLabelStartingWith(*editor, "Set a voice's Tuning to 'In chord'"));
+    for (auto* child : editor->getChildren()) {
+        if (dynamic_cast<juce::ComboBox*>(child) != nullptr || dynamic_cast<juce::ToggleButton*>(child) != nullptr) {
+            auto* tip = dynamic_cast<juce::SettableTooltipClient*>(child);
+            REQUIRE(tip != nullptr);
+            CHECK(tip->getTooltip().isNotEmpty());
+        }
+        if (auto* label = dynamic_cast<juce::Label*>(child))
+            CHECK(editor->getLocalBounds().contains(label->getBounds()));
+    }
+
+    // The editor owns the tooltip window (without one no tooltip ever shows).
+    int tooltipWindows = 0;
+    for (auto* child : editor->getChildren())
+        if (dynamic_cast<juce::TooltipWindow*>(child) != nullptr) ++tooltipWindows;
+    CHECK(tooltipWindows == 1);
+
+    for (int v = 0; v < ep::kNumVoices; ++v) {
+        auto* panel = panelOf(*editor, v);
+        REQUIRE(panel != nullptr);
+        const auto c = findControls(*panel);
+        REQUIRE(c.tuning != nullptr);
+        REQUIRE(c.degree != nullptr);
+        REQUIRE(c.toneChord != nullptr);
+        REQUIRE(c.toneNote != nullptr);
+        CHECK(c.tuning->getTooltip().isNotEmpty());
+        CHECK(c.tuning->getItemText(4) == "In chord");
+        CHECK(c.tuning->getItemText(5) == "Chord Tone");
+        CHECK(hasLabel(*panel, "Tuning"));
+        CHECK(hasLabel(*panel, "Degree"));
+        CHECK(c.toneChord->getTooltip().isNotEmpty());
+        CHECK(c.toneNote->getTooltip().isNotEmpty());
+        CHECK(panel->getLocalBounds().contains(c.tuning->getBounds()));
+        CHECK(panel->getLocalBounds().contains(c.degree->getBounds()));
+        CHECK_FALSE(c.tuning->getBounds().intersects(c.degree->getBounds()));
+    }
+}
 
 TEST_CASE("Every voice panel has a link selector with None and V1..V6", "[plugin][editor][link]")
 {

@@ -133,13 +133,13 @@ void addChoirParameters(juce::AudioProcessorValueTreeState::ParameterLayout& lay
     for (int choir = 0; choir < kNumChoirs; ++choir)
         layout.add(std::make_unique<juce::AudioParameterChoice>(
             juce::ParameterID{kChoirChordParamIds[choir], kChoirParameterVersion},
-            "Choir " + juce::String(choir + 1) + " Chord", chords, static_cast<int>(ChoirChord::Major)));
+            "Chord " + juce::String(choir + 1) + " Type", chords, static_cast<int>(ChoirChord::Major)));
 }
 
 void addDriftParameters(juce::AudioProcessorValueTreeState::ParameterLayout& layout)
 {
     layout.add(std::make_unique<juce::AudioParameterFloat>(
-        juce::ParameterID{kChoirDriftParamId, kDriftParameterVersion}, "Choir Drift",
+        juce::ParameterID{kChoirDriftParamId, kDriftParameterVersion}, "Chord Drift",
         juce::NormalisableRange<float>(0.0f, kChoirDriftMaxCents, 0.1f), kChoirDriftDefaultCents,
         juce::AudioParameterFloatAttributes().withLabel("ct").withStringFromValueFunction(
             [](float v, int) { return juce::String(v, 1); })));
@@ -169,7 +169,7 @@ void addChoirOnParameters(juce::AudioProcessorValueTreeState::ParameterLayout& l
     for (int choir = 0; choir < kNumChoirs; ++choir)
         layout.add(std::make_unique<juce::AudioParameterBool>(
             juce::ParameterID{kChoirOnParamIds[choir], kChoirOnParameterVersion},
-            "Choir " + juce::String(choir + 1) + " On", true));
+            "Chord " + juce::String(choir + 1) + " On", true));
 }
 
 void addToneParameters(juce::AudioProcessorValueTreeState::ParameterLayout& layout)

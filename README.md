@@ -45,20 +45,20 @@ default 45 = A2 = 110 Hz). Each voice picks a mode (`v{n}_tuning`):
 | 12-TET | `pitch` snapped to the nearest equal-tempered semitone relative to the root, plus `octave` octaves |
 | Just | `pitch` snapped to the nearest entry of the 16-entry just scale relative to the root (octave kept), plus `octave` octaves |
 | Degree | `root * ratio(degree) * 2^octave`; `pitch` is ignored |
-| Choir | `root * ratio(chord, member) * 2^octave`; `pitch` is ignored (see below) |
-| Chord Tone | `root * ratio(chord, note) * 2^octave` for one chosen note of choir 1 or 2; `pitch` is ignored (see below) |
+| In chord (called Choir in code) | `root * ratio(chord, member) * 2^octave`; `pitch` is ignored (see below) |
+| Chord Tone | `root * ratio(chord, note) * 2^octave` for one chosen note of chord 1 or 2; `pitch` is ignored (see below) |
 
 - `v{n}_degree` indexes the table in `Tuning.h`: 0..15 are the octave-reduced 5-/7-limit intervals sorted by cents (`1/1` ... `15/8`), 16 is `2/1`, 17..32 are harmonic partials 1..16. The order is frozen; entries may only be appended.
 - `v{n}_octave` is an integer -3..+3 added to the tuned result.
 - Snapping uses 3 cents of hysteresis: a voice leaves its grid point only when another is more than 3 cents closer, so jitter at a midpoint cannot flap it. A root change re-snaps Free-pitch voices on the new grid; Degree voices keep exact ratios to the root and transpose with it.
 - Frequency changes glide: while a voice sounds, its frequency moves to the new target with a one-pole of 80 ms in the log (cents) domain, so retuning does not click. An idle voice jumps straight to its target. The glide also applies to the plain pitch knob. It advances per sample, so rendering stays bit-identical for any block size.
-- The pitch dial stays enabled in every mode (it is the value to tune in 12-TET and Just); only Degree, Choir and Chord Tone ignore it.
+- The pitch dial stays enabled in every mode (it is the value to tune in 12-TET and Just); only Degree, In chord and Chord Tone ignore it.
 - State schema 2 added these parameters; state saved by schema 1 loads with the tuning parameters at their defaults.
 - Out of scope for this slice: root cents, modulation, roughness model.
 
 ### Choir tuning
 
-A choir is a musical chord: a group of voices tuned together from the one shared root (never neighbour to neighbour, so no comma drift). Each chord has 3 or 4 notes (member 0 = root). Set a voice's tuning to `Choir` (the fifth `v{n}_tuning` choice) and pick the chords with the global `choir1_chord` / `choir2_chord` (editor: "Choir 1" / "Choir 2"):
+A choir is a musical chord: a group of voices tuned together from the one shared root (never neighbour to neighbour, so no comma drift). Each chord has 3 or 4 notes (member 0 = root). Set a voice's Tuning to `In chord` (named `Choir` in earlier builds; the fifth `v{n}_tuning` choice, index unchanged) and pick the chords with the global `choir1_chord` / `choir2_chord` (editor: "Chord 1" / "Chord 2", with a hint line underneath and tooltips on the chord controls and the voice Tuning, Chord and Note selectors):
 
 | Chord | Notes | Root | 2nd | 3rd | 4th |
 |---|---|---|---|---|---|
@@ -81,7 +81,7 @@ A choir is a musical chord: a group of voices tuned together from the one shared
 
 ### Chord Tone tuning
 
-A free voice can tune itself to one note of a chord instead of sitting in a chord slot. Set the voice's tuning to `Chord Tone` (the last `v{n}_tuning` choice, appended after Choir) and pick the chord and the note with `v{n}_tonechord` (`Chord 1` default, `Chord 2`) and `v{n}_tonenote` (`Note 1` default = the root, up to `Note 4`). Editor: the voice panel has a "Chord" and a "Note" selector under the Degree selector, enabled only while the voice's tuning is Chord Tone.
+A free voice can tune itself to one note of a chord instead of sitting in a chord slot. Set the voice's tuning to `Chord Tone` (the last `v{n}_tuning` choice, appended after In chord) and pick the chord and the note with `v{n}_tonechord` (`Chord 1` default, `Chord 2`) and `v{n}_tonenote` (`Note 1` default = the root, up to `Note 4`). Editor: the voice panel has a "Chord" and a "Note" selector under the Degree selector, enabled only while the voice's tuning is Chord Tone.
 
 - The voice plays `root * ratio(chord, note) * 2^octave`: the same ratio table as Choir, the shared root, and the voice's `v{n}_octave` dial shifts it up or down (-3..+3). `pitch` is ignored.
 - It follows the chosen choir's CURRENT chord type live: changing `choir1_chord` retunes the voice with the usual 80 ms glide. It keeps following when that choir is switched OFF (`choir1_on` / `choir2_on`), so a chord can be muted while its notes still sound on free voices.
@@ -97,8 +97,8 @@ Each voice panel shows a small badge under its title saying how the voice relate
 
 | Voice state | Badge |
 |---|---|
-| Tuning Choir, voice sits in an active chord slot | `Chord 1 · Note 2` in that chord's colour (chord number, then member number) |
-| Tuning Choir, voice in no active slot (falls back to its own pitch) | `Free` (grey; tooltip "No chord slot: playing own pitch") |
+| Tuning In chord, voice sits in an active chord slot | `Chord 1 · Note 2` in that chord's colour (chord number, then member number) |
+| Tuning In chord, voice in no active slot (falls back to its own pitch) | `Free` (grey; tooltip "No chord slot: playing own pitch") |
 | Tuning Chord Tone | `→ Chord 1 · Note 3` in the followed chord's colour; the note is the EFFECTIVE one (Note 4 of a triad shows Note 1) |
 | Chord Tone and the followed chord is switched off | the same text plus ` (off)`: the voice keeps following the chord |
 | Any other tuning | `Free` (grey) |
