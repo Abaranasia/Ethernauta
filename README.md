@@ -8,7 +8,7 @@ output headroom stage, a shared-root tuning engine (free, 12-TET, just, degree, 
 controls, choir tuning (3- and 4-note chords from the shared root, each with an on/off toggle), slow per-member choir drift, a master volume, a Latch All button, voice linking, per-voice chord role badges and plugin-layer tests.
 No general modulation or roughness model yet.
 
-License: undecided (no LICENSE file yet).
+License: AGPL-3.0-or-later, see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Structure
 
@@ -187,6 +187,13 @@ Other options: `-DETHERNAUTA_JUCE_DIR=<path>`, `-DETHERNAUTA_JUCE_FETCH=OFF`, `-
 3. Autotune / harmonic tuning (slice 1 done: shared root, modes, glide).
 4. Choirs (slice 1 done: triads from the shared root; slice 2 done: more chord types, 3- or 4-note chords filling voices in order; slice 3 done: slow per-member drift; timbre/formants and linking later). Chord Tone slice 2 of 3 done: a free voice follows one note of a chord. Chord feedback slice 3 of 3 done: per-voice chord role badges (chords and free voices).
 5. Linking voices to replicate one voice's setup (slice 1 done: one-way links of the per-voice sound and tuning settings; offsets and chains deliberately out of scope).
-6. Release hardening: pluginval level 10 in CI, CPU budget test, license decision, installers.
+6. Release hardening: pluginval level 10 in CI, CPU budget test, license decision (done: AGPL-3.0-or-later), installers.
 
 Testing status (what is covered and what is pending) is tracked in `.claude/skills/juce-plugin-testing/SKILL.md`.
+
+## License
+
+Copyright (C) 2026 Ethernauta contributors. Licensed under the GNU Affero General Public License,
+version 3 or (at your option) any later version (see [LICENSE](LICENSE)). The plugin build links JUCE
+under its AGPLv3 option; third-party components and their licenses are listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
