@@ -70,6 +70,8 @@ private:
     void resetMasterParameterToDefault();
     // And for the voice links, unknown to presets saved before schema 7 (every voice unlinked).
     void resetLinkParametersToDefaults();
+    // And for the chord on/off toggles, unknown to presets saved before schema 8 (both chords on).
+    void resetChoirOnParametersToDefaults();
 
     juce::AudioProcessorValueTreeState apvts_;
     std::array<VoiceParamPointers, ethernauta::plugin::kNumVoices> params_{};
@@ -77,6 +79,7 @@ private:
     std::atomic<float>* root_ = nullptr;
     std::atomic<float>* snapHysteresis_ = nullptr;
     std::array<std::atomic<float>*, ethernauta::plugin::kNumChoirs> choirChord_{};
+    std::array<std::atomic<float>*, ethernauta::plugin::kNumChoirs> choirOn_{};
     std::atomic<float>* choirDrift_ = nullptr;
     std::atomic<float>* masterGain_ = nullptr;
     ethernauta::TuningEngine tuner_;

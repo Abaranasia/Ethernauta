@@ -5,7 +5,7 @@ a latch switch (the voice keeps sounding until toggled off), a gain fader and a 
 
 Status: step 5, slice 1. Six independent voices (`Voice 1`..`Voice 6`), click-free waveform switching, an
 output headroom stage, a shared-root tuning engine (free, 12-TET, just, degree, choir) with glide, snap
-controls, choir tuning (3- and 4-note chords from the shared root), slow per-member choir drift, a master volume, a Latch All button, voice linking and plugin-layer tests.
+controls, choir tuning (3- and 4-note chords from the shared root, each with an on/off toggle), slow per-member choir drift, a master volume, a Latch All button, voice linking and plugin-layer tests.
 No general modulation or roughness model yet.
 
 License: undecided (no LICENSE file yet).
@@ -29,7 +29,7 @@ Design notes:
 - Gain is in dB; at or below -60 dB the voice is exactly muted. Pitch is a fractional MIDI note plus cents (default A2 = 110 Hz).
 - Block-size independent: any block split renders bit-identical audio.
 - Six voices: `kNumVoices` in `Source/plugin/ParameterLayout.h` is the single count used by the layout, processor and editor.
-- Parameter IDs are stable strings per voice: `v1_wave`, `v1_latch`, `v1_gain`, `v1_pitch`, `v1_tuning`, `v1_degree`, `v1_octave` ... `v6_*`, plus `v1_snap` ... `v6_snap` and the globals `root`, `snap_hysteresis`, `choir1_chord`, `choir2_chord`, `choir_drift`, `master_gain`, and `v1_link` ... `v6_link` (60 parameters). Parameter order is append-only because hosts may automate by index: `v1..v6` wave/latch/gain/pitch first (the original layout), then `v1..v6` tuning/degree/octave, then `root`, then `v1..v6` snap and `snap_hysteresis`, then `choir1_chord`, `choir2_chord`, then `choir_drift`, then `master_gain`, then `v1..v6` link; new parameters are appended, never inserted. Defaults: sine, unlatched, -12 dB; pitches form an open A-major stack (A2 E3 A3 C#4 E4 A4); tuning Free.
+- Parameter IDs are stable strings per voice: `v1_wave`, `v1_latch`, `v1_gain`, `v1_pitch`, `v1_tuning`, `v1_degree`, `v1_octave` ... `v6_*`, plus `v1_snap` ... `v6_snap` and the globals `root`, `snap_hysteresis`, `choir1_chord`, `choir2_chord`, `choir_drift`, `master_gain`, `v1_link` ... `v6_link`, and `choir1_on`, `choir2_on` (62 parameters). Parameter order is append-only because hosts may automate by index: `v1..v6` wave/latch/gain/pitch first (the original layout), then `v1..v6` tuning/degree/octave, then `root`, then `v1..v6` snap and `snap_hysteresis`, then `choir1_chord`, `choir2_chord`, then `choir_drift`, then `master_gain`, then `v1..v6` link, then `choir1_on`, `choir2_on`; new parameters are appended, never inserted. Defaults: sine, unlatched, -12 dB; pitches form an open A-major stack (A2 E3 A3 C#4 E4 A4); tuning Free.
 - Headroom: the summed voices pass through a fixed -6 dB trim and `tanh`, so six latched full-gain voices stay within [-1, 1]; silence stays exactly 0.
 - A waveform change while sounding crossfades over 5 ms (no click); while idle it switches instantly. A gain change while idle (or at latch) never ramps.
 
@@ -73,9 +73,10 @@ A choir is a musical chord: a group of voices tuned together from the one shared
 | Add9 | 4 | 1/1 | 5/4 | 3/2 | 9/4 |
 
 - Chords fill the voices in order: choir 1 takes voices 1..n1 (n1 = its size), choir 2 takes the next n2 voices. Two triads give voices 1-3 and 4-6, as before; Maj7 + Major gives 1-4 and 5-6 (the third note of choir 2 does not fit and does not exist). The assignment is positional (`resolveChoirSlot` in `Source/core/include/ethernauta/Choir.h`) and independent of any voice's tuning mode: a voice sits in its slot even when it is not in Choir mode, and only Choir-tuned voices use the chord ratio.
-- Leftover voices: a Choir-tuned voice that sits in no chord slot plays like Free (its own `pitch`, no chord, no drift, `octave` ignored). With six voices and chords of at least three notes both choirs always cover voices 1-6, so this only matters to the core engine (voice indices past the sixth); the fallback is defined and tested there. Other tuning modes are unaffected on every voice.
+- Chord on/off: the global bools `choir1_on` / `choir2_on` (editor: an "On" toggle next to each chord selector, default on) switch a chord off. An off chord takes ZERO voices, so the fill skips it: with choir 1 off, choir 2 starts at voice 1; with both off no voice is in a chord. With both on the layout is exactly as above, so existing presets sound the same.
+- Leftover voices: a Choir-tuned voice that sits in no active chord slot plays like Free (its own `pitch`, no chord, no drift, `octave` ignored). This is reachable in the plugin: switch a chord off, or use a four-note choir 1 with choir 2 off (voices 5-6 are left over). The voices of an off chord are not special: they are simply in no chord, so they fall back to their own pitch when Choir-tuned. Other tuning modes are unaffected on every voice.
 - `v{n}_octave` still transposes each voice; `pitch` is ignored in Choir mode. The chord order is frozen (`Choir.h`); entries may only be appended (the six new chords were appended after Supermajor).
-- State schema 4 added these parameters; older state loads with both chords at Major. Appending chord choices needs no schema bump: the state stores the choice index, so earlier presets load to the same chord.
+- State schema 4 added the chord parameters; older state loads with both chords at Major. State schema 8 added the on/off toggles; older state loads with both chords on. Appending chord choices needs no schema bump: the state stores the choice index, so earlier presets load to the same chord.
 
 ### Choir drift
 
@@ -94,7 +95,7 @@ The global `master_gain` (-60..0 dB, step 0.1, default 0 dB; editor: "Master", t
 
 ### Voice linking
 
-Each voice has a `v{n}_link` choice (editor: "Link" row, between Latch and Tuning): None (default), V1 ... V6. A voice linked to a source voice plays the source's waveform, gain, pitch, tuning, degree, octave and snap strength; the global snap hysteresis and choir chords stay global. Rules:
+Each voice has a `v{n}_link` choice (editor: "Link" row, between Latch and Tuning): None (default), V1 ... V6. A voice linked to a source voice plays the source's waveform, gain, pitch, tuning, degree, octave and snap strength; the global snap hysteresis, choir chords and chord on/off toggles stay global. Rules:
 
 - Linking is one-way and has no offsets. The latch is never copied: each voice keeps its own latch, so a follower sounds only when it is latched itself.
 - No chains: if the chosen source is itself linked, or a voice selects itself, the link is ignored and the voice uses its own values. The list is the same for every voice (a voice's own entry is greyed out in the editor) and a self-selection counts as None.

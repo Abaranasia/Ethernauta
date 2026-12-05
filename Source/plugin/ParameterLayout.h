@@ -30,7 +30,8 @@ inline constexpr float kGainParamMaxDb = 6.0f;
 // 5: choir member drift (global "choir_drift").
 // 6: master volume (global "master_gain").
 // 7: voice linking (per-voice "link" choice).
-inline constexpr int kStateSchemaVersion = 7;
+// 8: chord on/off toggles (global "choir1_on" and "choir2_on").
+inline constexpr int kStateSchemaVersion = 8;
 
 // Version hint attached to every parameter. Parameter IDs are stable strings and must never change
 // once shipped (hosts store automation against them).
@@ -42,6 +43,7 @@ inline constexpr int kChoirParameterVersion = 4;
 inline constexpr int kDriftParameterVersion = 5;
 inline constexpr int kMasterParameterVersion = 6;
 inline constexpr int kLinkParameterVersion = 7;
+inline constexpr int kChoirOnParameterVersion = 8;
 
 enum class VoiceParam { Wave, Latch, Gain, Pitch, Tuning, Degree, Octave, Snap, Link };
 
@@ -49,14 +51,14 @@ enum class VoiceParam { Wave, Latch, Gain, Pitch, Tuning, Degree, Octave, Snap, 
 // append-only: [wave, latch, gain, pitch] for voices 1..N (the original layout), then
 // [tuning, degree, octave] for voices 1..N, then the global [root], then [snap] for voices 1..N and
 // the global [snap_hysteresis], then the globals [choir1_chord, choir2_chord], then [choir_drift], then
-// [master_gain], then [link] for voices 1..N. New parameters go at the end, never in between, and existing ones are never reordered.
+// [master_gain], then [link] for voices 1..N, then the globals [choir1_on, choir2_on]. New parameters go at the end, never in between, and existing ones are never reordered.
 inline constexpr int kNumBaseVoiceParams = 4;   // wave, latch, gain, pitch
 inline constexpr int kNumTuningVoiceParams = 3; // tuning, degree, octave
 inline constexpr int kNumSnapVoiceParams = 1;   // snap
 inline constexpr int kNumLinkVoiceParams = 1;   // link
 inline constexpr int kNumVoiceParams =
     kNumBaseVoiceParams + kNumTuningVoiceParams + kNumSnapVoiceParams + kNumLinkVoiceParams;
-inline constexpr int kNumGlobalParams = 6;      // root, snap_hysteresis, choir1_chord, choir2_chord, choir_drift, master_gain
+inline constexpr int kNumGlobalParams = 8;      // root, snap_hysteresis, choir1_chord, choir2_chord, choir_drift, master_gain, choir1_on, choir2_on
 inline constexpr int kTotalParams = kNumVoices * kNumVoiceParams + kNumGlobalParams;
 
 // Stable parameter ID for a zero-based voice index: "v1_wave", "v1_latch", "v1_gain", "v1_pitch",
@@ -82,6 +84,12 @@ inline constexpr int kNumChoirs = 2;
 static_assert(kNumVoices == ethernauta::kChoirVoices, "the chords are laid over every voice");
 // Chord parameter ID per choir; the choir of a voice comes from ethernauta::resolveChoirSlot.
 inline constexpr const char* kChoirChordParamIds[kNumChoirs] = {kChoir1ChordParamId, kChoir2ChordParamId};
+
+// Chord on/off per choir (bool, default on). An off chord takes zero voices: the remaining chord fills the
+// voices from the start (see ethernauta::resolveChoirSlot), and a Choir-tuned voice in no chord plays like Free.
+inline constexpr const char* kChoir1OnParamId = "choir1_on";
+inline constexpr const char* kChoir2OnParamId = "choir2_on";
+inline constexpr const char* kChoirOnParamIds[kNumChoirs] = {kChoir1OnParamId, kChoir2OnParamId};
 
 // Choir member drift depth in cents (0..ethernauta::kMaxDriftCents, default 0 = off). Global: every
 // voice whose tuning is Choir drifts by up to +-depth cents (see DriftLfo); other tuning modes never drift.
@@ -140,6 +148,9 @@ void addMasterParameters(juce::AudioProcessorValueTreeState::ParameterLayout& la
 
 // Appends the voice link choice of every voice (after the master volume, so no earlier index moves).
 void addLinkParameters(juce::AudioProcessorValueTreeState::ParameterLayout& layout);
+
+// Appends the two chord on/off toggles (after the voice links, so no earlier index moves).
+void addChoirOnParameters(juce::AudioProcessorValueTreeState::ParameterLayout& layout);
 
 // Appends the original four parameters of one voice (wave, latch, gain, pitch).
 void addVoiceBaseParameters(juce::AudioProcessorValueTreeState::ParameterLayout& layout, int voiceIndex);

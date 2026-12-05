@@ -503,6 +503,106 @@ TEST_CASE("A choir chord does not affect a voice that is not in Choir mode", "[p
     CHECK(hz == Catch::Approx(midiNoteToHz(static_cast<double>(ep::defaultPitchNote(1)))).epsilon(1e-3));
 }
 
+// ---- Chord on/off wiring ----------------------------------------------------------------------------
+
+namespace {
+// All six voices in Choir mode with a distinctive own pitch (A3 = 57), so a leftover voice is recognisable.
+void allChoirVoices(EthernautaAudioProcessor& p, int chord1, int chord2)
+{
+    setPlain(p, "root", 45.0f);
+    setPlain(p, ep::kChoir1ChordParamId, static_cast<float>(chord1));
+    setPlain(p, ep::kChoir2ChordParamId, static_cast<float>(chord2));
+    for (int w = 0; w < ep::kNumVoices; ++w) {
+        setPlain(p, voiceId(w, "tuning"), 4.0f);
+        setPlain(p, voiceId(w, "pitch"), 57.0f);
+    }
+}
+} // namespace
+
+TEST_CASE("Choir 1 off: choir 2 takes voices 0-2 and voices 3-5 play their own pitch",
+          "[plugin][audio][choir][toggle]")
+{
+    constexpr double sr = 48000.0;
+    constexpr int kMajor = 0, kMinor = 1;
+    // Minor (1, 6/5, 3/2) on voices 0-2; voices 3-5 are in no chord and play A3 (57) with octave ignored.
+    const double expected[ep::kNumVoices] = {1.0, 6.0 / 5.0, 3.0 / 2.0, 0.0, 0.0, 0.0};
+    for (int v = 0; v < ep::kNumVoices; ++v) {
+        EthernautaAudioProcessor p;
+        allChoirVoices(p, kMajor, kMinor);
+        setPlain(p, "choir1_on", 0.0f);
+        setPlain(p, voiceId(v, "octave"), 1.0f);
+        const double want = v < 3 ? midiNoteToHz(45.0) * expected[v] * 2.0 : midiNoteToHz(57.0);
+        const double hz = measureVoice(p, v, sr);
+        INFO("voice " << v + 1 << " measured " << hz);
+        CHECK(hz == Catch::Approx(want).epsilon(1e-3));
+    }
+}
+
+TEST_CASE("A four-note choir 1 with choir 2 off leaves voices 5 and 6 on their own pitch",
+          "[plugin][audio][choir][toggle]")
+{
+    constexpr double sr = 48000.0;
+    constexpr int kDom7 = 8, kMajor = 0;
+    const double ratio[4] = {1.0, 5.0 / 4.0, 3.0 / 2.0, 7.0 / 4.0};
+    for (int v = 0; v < ep::kNumVoices; ++v) {
+        EthernautaAudioProcessor p;
+        allChoirVoices(p, kDom7, kMajor);
+        setPlain(p, "choir2_on", 0.0f);
+        const double want = v < 4 ? midiNoteToHz(45.0) * ratio[v] : midiNoteToHz(57.0);
+        const double hz = measureVoice(p, v, sr);
+        INFO("voice " << v + 1 << " measured " << hz);
+        CHECK(hz == Catch::Approx(want).epsilon(1e-3));
+    }
+}
+
+TEST_CASE("Both chords off: every Choir-tuned voice plays its own pitch", "[plugin][audio][choir][toggle]")
+{
+    constexpr double sr = 48000.0;
+    for (int v = 0; v < ep::kNumVoices; ++v) {
+        EthernautaAudioProcessor p;
+        allChoirVoices(p, 0, 0);
+        setPlain(p, "choir1_on", 0.0f);
+        setPlain(p, "choir2_on", 0.0f);
+        const double hz = measureVoice(p, v, sr);
+        INFO("voice " << v + 1 << " measured " << hz);
+        CHECK(hz == Catch::Approx(midiNoteToHz(57.0)).epsilon(1e-3));
+    }
+}
+
+TEST_CASE("Default toggles (both on) render bit-identically to explicitly setting them on",
+          "[plugin][audio][choir][toggle]")
+{
+    auto renderWith = [](bool touch) {
+        EthernautaAudioProcessor p;
+        allChoirVoices(p, 6, 1);
+        if (touch) {
+            setPlain(p, "choir1_on", 1.0f);
+            setPlain(p, "choir2_on", 1.0f);
+        }
+        for (int v = 0; v < ep::kNumVoices; ++v) latch(p, v);
+        prepare(p, 48000.0, 512);
+        return render(p, 8192, 512).left;
+    };
+    CHECK(bitEqual(renderWith(true), renderWith(false)));
+}
+
+TEST_CASE("A leftover Choir voice has no drift", "[plugin][audio][choir][toggle][drift]")
+{
+    // With both chords off, drift depth must not reach any Choir-tuned voice: the output equals the
+    // zero-drift output exactly.
+    auto renderWith = [](float drift) {
+        EthernautaAudioProcessor p;
+        allChoirVoices(p, 0, 0);
+        setPlain(p, "choir1_on", 0.0f);
+        setPlain(p, "choir2_on", 0.0f);
+        setPlain(p, "choir_drift", drift);
+        for (int v = 0; v < ep::kNumVoices; ++v) latch(p, v);
+        prepare(p, 48000.0, 512);
+        return render(p, 16384, 512).left;
+    };
+    CHECK(bitEqual(renderWith(6.0f), renderWith(0.0f)));
+}
+
 // ---- Choir drift wiring ---------------------------------------------------------------------------
 
 TEST_CASE("Choir drift changes the audio in Choir mode only", "[plugin][audio][tuning][choir][drift]")

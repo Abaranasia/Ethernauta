@@ -33,6 +33,10 @@ EthernautaEditor::EthernautaEditor(EthernautaAudioProcessor& processor)
         addAndMakeVisible(choirChords_[c]);
         choirChordAttachments_[c] =
             std::make_unique<ComboAttachment>(processor.getValueTreeState(), ethernauta::plugin::kChoirChordParamIds[c], choirChords_[c]);
+        choirOn_[c].setButtonText("On");
+        addAndMakeVisible(choirOn_[c]);
+        choirOnAttachments_[c] =
+            std::make_unique<ButtonAttachment>(processor.getValueTreeState(), ethernauta::plugin::kChoirOnParamIds[c], choirOn_[c]);
     }
 
     choirDriftLabel_.setText("Drift", juce::dontSendNotification);
@@ -146,9 +150,10 @@ void EthernautaEditor::resized()
     for (std::size_t c = 0; c < choirLabels_.size(); ++c) {
         choirLabels_[c].setBounds(choirBar.removeFromLeft(70));
         choirChords_[c].setBounds(choirBar.removeFromLeft(160).reduced(0, 4));
+        choirOn_[c].setBounds(choirBar.removeFromLeft(60));
         choirBar.removeFromLeft(20);
     }
-    // Drift fills the rest of the second row: 960 - 2 * 250 = 460 px left, which is plenty.
+    // Drift fills the rest of the second row: 960 - 2 * 310 = 340 px left, enough for the label and slider.
     choirDriftLabel_.setBounds(choirBar.removeFromLeft(50));
     choirDrift_.setBounds(choirBar.removeFromLeft(280));
     // Third row: Latch All, then the master volume.

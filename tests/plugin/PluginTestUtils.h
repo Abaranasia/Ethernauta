@@ -69,6 +69,12 @@ inline std::vector<std::string> expectedLinkIds(int numVoices)
     return ids;
 }
 
+// Parameters added with the chord on/off toggles (state schema 8): appended after the voice links.
+inline std::vector<std::string> expectedChoirOnIds()
+{
+    return {"choir1_on", "choir2_on"};
+}
+
 inline std::vector<std::string> allExpectedIds(int numVoices)
 {
     auto ids = expectedIds(numVoices);
@@ -84,6 +90,8 @@ inline std::vector<std::string> allExpectedIds(int numVoices)
     ids.insert(ids.end(), master.begin(), master.end());
     const auto link = expectedLinkIds(numVoices);
     ids.insert(ids.end(), link.begin(), link.end());
+    const auto choirOn = expectedChoirOnIds();
+    ids.insert(ids.end(), choirOn.begin(), choirOn.end());
     return ids;
 }
 

@@ -45,6 +45,10 @@ inline constexpr ChoirRatio kChoirTable[kNumChoirChords][kMaxChoirSize] = {
     {{1, 1}, {5, 4}, {3, 2}, {9, 4}},  // Add9           1  5/4 3/2 9/4
 };
 inline constexpr int kChoirSizes[kNumChoirChords] = {3, 3, 3, 3, 3, 3, 4, 4, 4, 4};
+// Appending a chord to the enum, the ratio table or the size array without the others must not compile.
+static_assert(sizeof(kChoirSizes) / sizeof(kChoirSizes[0]) == kNumChoirChords, "one size per chord");
+static_assert(sizeof(kChoirTable) / sizeof(kChoirTable[0]) == kNumChoirChords, "one ratio row per chord");
+static_assert(static_cast<int>(ChoirChord::Add9) + 1 == kNumChoirChords, "the last enum entry closes the chord list");
 
 constexpr int sanitizedChord(ChoirChord chord) noexcept
 {
@@ -73,13 +77,18 @@ struct ChoirSlot {
 // Chords fill the voices in order: choir 1 takes voices 0..n1-1 (n1 = choirSize(chord1)), choir 2 takes the
 // next n2 voices, and every later voice is in no chord. Only voices below kChoirVoices exist, so a choir 2
 // that does not fit is truncated (its missing members simply do not exist). Two triads give 0-2 and 3-5.
-// The position depends only on the two chords, never on any voice's tuning mode. Pure, noexcept.
-constexpr ChoirSlot resolveChoirSlot(ChoirChord chord1, ChoirChord chord2, int voice) noexcept
+// A choir that is switched off (choir1On / choir2On false) takes ZERO voices, so the fill skips it: with
+// choir 1 off, choir 2 starts at voice 0; with both off no voice is in a chord. Both default to on, which
+// gives exactly the layout without the flags. The position depends only on the chords and flags, never on
+// any voice's tuning mode. Pure, noexcept.
+constexpr ChoirSlot resolveChoirSlot(ChoirChord chord1, ChoirChord chord2, int voice, bool choir1On = true,
+                                     bool choir2On = true) noexcept
 {
     if (voice < 0 || voice >= kChoirVoices) return {};
-    const int n1 = choirSize(chord1);
+    const int n1 = choir1On ? choirSize(chord1) : 0;
+    const int n2 = choir2On ? choirSize(chord2) : 0;
     if (voice < n1) return {0, voice};
-    if (voice < n1 + choirSize(chord2)) return {1, voice - n1};
+    if (voice < n1 + n2) return {1, voice - n1};
     return {};
 }
 

@@ -147,7 +147,7 @@ double TuningEngine::targetHz(int voice, const VoiceTuning& tuning, double freeH
             return keyHz(tuning.mode, key, octave, rootHz_);
         }
         case TuningMode::Choir: {
-            const ChoirSlot slot = resolveChoirSlot(tuning.choirChords[0], tuning.choirChords[1], voice);
+            const ChoirSlot slot = resolveChoirSlot(tuning.choirChords[0], tuning.choirChords[1], voice, tuning.choirOn[0], tuning.choirOn[1]);
             if (!slot.inChoir()) break; // in no chord: plays its own pitch like Free (no octave, no drift)
             // A chord member from the shared root; the voice's own pitch is ignored. No snap memory.
             mem.mode = TuningMode::Choir;
