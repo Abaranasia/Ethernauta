@@ -125,6 +125,11 @@ jobs:
       # against it. To bump: change both values together after recomputing the hash.
       PLUGINVAL_VERSION: v1.0.4
       PLUGINVAL_SHA256: c08e61ce3b96db41636f8ec7e76f4c7e2c13ebdac7fa1b5a1f52b4f32ec715ab
+      # Steinberg's VST3 SDK (MIT), built only for its `validator` tool, which pluginval runs through
+      # --vst3validator. The tag is cloned with its submodules and the commit is checked against the
+      # sha below, which pins the submodules too. To bump: change both values together.
+      VST3SDK_TAG: v3.8.1_build_84
+      VST3SDK_SHA: 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
@@ -157,6 +162,25 @@ jobs:
           }
           Expand-Archive -Path $zip -DestinationPath (Join-Path $dir 'bin')
 
+      # Without this tool pluginval skips its "vst3 validator" test. A failed native command does not
+      # stop a pwsh step, so every command is checked explicitly.
+      - name: Build Steinberg VST3 validator (pinned)
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'vst3sdk'
+          git clone --depth 1 --branch $env:VST3SDK_TAG --recurse-submodules --shallow-submodules https://github.com/steinbergmedia/vst3sdk (Join-Path $dir 'src')
+          if ($LASTEXITCODE -ne 0) { throw "git clone failed ($LASTEXITCODE)" }
+          $actual = (git -C (Join-Path $dir 'src') rev-parse HEAD).Trim()
+          if ($actual -ne $env:VST3SDK_SHA) {
+            throw "VST3 SDK commit mismatch: expected $env:VST3SDK_SHA, got $actual"
+          }
+          cmake -S (Join-Path $dir 'src') -B (Join-Path $dir 'build') -A x64 -DSMTG_ENABLE_VSTGUI_SUPPORT=OFF -DSMTG_ENABLE_VST3_PLUGIN_EXAMPLES=OFF -DSMTG_ENABLE_VST3_HOSTING_EXAMPLES=ON
+          if ($LASTEXITCODE -ne 0) { throw "cmake configure failed ($LASTEXITCODE)" }
+          cmake --build (Join-Path $dir 'build') --config Release --target validator
+          if ($LASTEXITCODE -ne 0) { throw "validator build failed ($LASTEXITCODE)" }
+          $validator = Join-Path $dir 'build/bin/Release/validator.exe'
+          if (-not (Test-Path $validator)) { throw "validator.exe not found at $validator" }
+
       # Strictness 10 is the maximum (long, fuzzing tests). pluginval's own --timeout-ms stops a hung
       # test with an error; the job timeout-minutes is the outer bound. GUI tests are kept on: they ran
       # fine locally. If they hang on the headless runner, add --skip-gui-tests here. A hang shows up
@@ -169,12 +193,14 @@ jobs:
         shell: pwsh
         run: |
           $vst3 = Join-Path $env:GITHUB_WORKSPACE 'build-plugin-release/Source/plugin/EthernautaPlugin_artefacts/Release/VST3/Ethernauta.vst3'
+          $validator = Join-Path $env:RUNNER_TEMP 'vst3sdk/build/bin/Release/validator.exe'
           $logs = Join-Path $env:RUNNER_TEMP 'pluginval-logs'
           New-Item -ItemType Directory -Path $logs | Out-Null
           & (Join-Path $env:RUNNER_TEMP 'pluginval/bin/pluginval.exe') `
             --strictness-level 10 `
             --timeout-ms 120000 `
             --output-dir $logs `
+            --vst3validator $validator `
             --validate $vst3 | Out-Host
           if ($null -eq $LASTEXITCODE) { throw 'pluginval did not report an exit code' }
           exit $LASTEXITCODE

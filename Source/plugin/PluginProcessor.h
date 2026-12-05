@@ -29,7 +29,8 @@ public:
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
     void setCurrentProgram(int) override {}
-    const juce::String getProgramName(int) override { return {}; }
+    // Hosts list programs by name and the VST3 validator rejects an empty one, so the one program is named.
+    const juce::String getProgramName(int index) override { return index == 0 ? "Default" : juce::String(); }
     void changeProgramName(int, const juce::String&) override {}
 
     void getStateInformation(juce::MemoryBlock& destData) override;

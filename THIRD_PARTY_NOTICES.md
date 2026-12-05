@@ -13,11 +13,12 @@ Copyright (C) 2026 Ethernauta contributors.
 | AAX SDK, ASIO SDK (bundled in JUCE) | Not used (formats are VST3 + Standalone only) | n/a | Proprietary or GPLv3 per JUCE `LICENSE.md` | `Source/plugin/CMakeLists.txt` lists `FORMATS VST3 Standalone`; whether the ASIO code is compiled into Standalone on Windows: not verified |
 | Catch2 | Tests only, not shipped | v3.8.1, commit `2b60af89e23d28eefc081bc930831ee9d45ea58b`, `github.com/catchorg/Catch2` via FetchContent (`tests/CMakeLists.txt`); `find_package(Catch2 3)` alternative | Boost Software License 1.0 | `build/_deps/catch2-src/LICENSE.txt` |
 | pluginval v1.0.4 | CI validation only, not shipped | Release asset downloaded with a pinned SHA256 (`.github/workflows/ci.yml`) | Not verified | no local copy of its license |
+| Steinberg VST3 SDK v3.8.1_build_84 (standalone, for its `validator` tool) | CI validation only, not shipped: pluginval runs the built `validator.exe` through `--vst3validator` | Git tag `v3.8.1_build_84`, commit `3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96`, `github.com/steinbergmedia/vst3sdk` cloned with its submodules (`.github/workflows/ci.yml`) | MIT (GitHub reports the repository license as MIT) | the license field reported by the GitHub API for the repository; its `LICENSE.txt` and the submodule licenses were not read |
 
 Notes:
 
 - The JUCE license evidence above was read from a local JUCE checkout that reports version 9.0.1, not from the pinned 9.0.0 commit. Re-check it against the pinned commit before the first release.
-- Keeping this file current: whenever JUCE, Catch2 or the pluginval version is re-pinned, or a dependency is added (`cmake/JucePin.cmake`, `tests/CMakeLists.txt`, `.github/workflows/ci.yml`), update the matching row, including its version, commit and license.
+- Keeping this file current: whenever JUCE, Catch2, the pluginval version or the VST3 SDK tag is re-pinned, or a dependency is added (`cmake/JucePin.cmake`, `tests/CMakeLists.txt`, `.github/workflows/ci.yml`), update the matching row, including its version, commit and license.
 - Standard compiler/OS runtimes and `Threads` are not listed.
 
 ## What AGPL-3.0-or-later means for binaries you distribute

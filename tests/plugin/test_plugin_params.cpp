@@ -1037,3 +1037,12 @@ TEST_CASE("Badge colours: one per chord, distinct from each other and from Free;
     // Screen readers get the same text as the badge shows.
     for (int v = 0; v < 4; ++v) CHECK(badgeOf(*panelOf(*editor, v))->getTitle() == badgeText(*editor, v));
 }
+
+TEST_CASE("The single program has a name: VST3 hosts and the VST3 validator reject an empty one",
+          "[plugin][program]")
+{
+    EthernautaAudioProcessor proc;
+    REQUIRE(proc.getNumPrograms() == 1);
+    CHECK(proc.getCurrentProgram() == 0);
+    CHECK(proc.getProgramName(0).isNotEmpty());
+}
