@@ -160,6 +160,16 @@ cmake --build build-plugin --config Debug --target ethernauta_plugin_tests
 ctest --test-dir build-plugin -C Debug --output-on-failure
 ```
 
+CPU budget test (`[cpu]`, in `tests/plugin/test_plugin_cpu.cpp`): renders six sounding voices in a
+worst-case configuration and fails if the audio thread's real-time factor gets grossly worse. It only
+measures in optimized builds (it reports as skipped in Debug), so run it from a Release build:
+
+```
+cmake -S . -B build-plugin-release -DETHERNAUTA_BUILD_PLUGIN=ON
+cmake --build build-plugin-release --config Release --target ethernauta_plugin_tests
+ctest --test-dir build-plugin-release -C Release -R "CPU budget" --output-on-failure -V
+```
+
 Using a local JUCE (`ETHERNAUTA_JUCE_DIR`) bypasses the pinned download and prints a CMake warning.
 
 Host validation: `pluginval --strictness-level 10 --validate <path to .vst3>`.
