@@ -51,7 +51,7 @@ Which rules are met in this repo today (update when it changes).
 | Malformed/foreign state, stable parameter IDs, layout defaults/ranges | Satisfied (`tests/plugin`), including the tuning parameters and schema-1 migration |
 | Output bounded with six voices at full gain | Satisfied (core and plugin tests) |
 | Feedback-stability test | Not applicable yet: no regenerative path exists |
-| Relative CPU budget (real-time factor, Release build) | Pending: no test written |
+| Relative CPU budget (real-time factor, Release build) | Satisfied (`tests/plugin/test_plugin_cpu.cpp`, tag `[cpu]`): measures only when `NDEBUG` is defined (Release); reports as skipped in Debug and sanitizer builds. Worst-case config (6 latched saw/square voices, Choir + Chord Tone, both chords on, max drift, glide kept active by alternating the root), blocks 64 and 256 at 48 kHz. Real-time factor = time inside `processBlock` / audio time; best of 5 four-second runs after a warm-up. Limit 0.11 (~10x the best dev-machine MSVC value, 0.0113 at block 64 and 0.0109 at block 256), so only gross regressions fail. Run: `ctest --test-dir build-plugin-release -C Release -R "CPU budget" -V` (see README) |
 | pluginval strictness 10 on the VST3 | Run manually before release only; not automated in CI |
 | pluginval on the Standalone target | Not applicable (pluginval validates plugin formats, not the Standalone app) |
 | Plugin-layer tests in CI | Informational job only (JUCE build on CI is not a blocking gate) |

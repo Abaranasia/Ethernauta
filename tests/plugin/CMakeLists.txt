@@ -5,7 +5,8 @@ add_executable(EthernautaPluginTests
   plugin_test_main.cpp
   test_plugin_params.cpp
   test_plugin_state.cpp
-  test_plugin_audio.cpp)
+  test_plugin_audio.cpp
+  test_plugin_cpu.cpp)
 target_include_directories(EthernautaPluginTests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}
   ${CMAKE_SOURCE_DIR}/Source/plugin)
