@@ -37,8 +37,6 @@ constexpr et::ChoirChord kChords[kNumChords] = {
     et::ChoirChord::Sus2,  et::ChoirChord::Sus4,  et::ChoirChord::Maj7,          et::ChoirChord::Min7,
     et::ChoirChord::Dom7,  et::ChoirChord::Add9};
 
-constexpr et::ChoirChord kMajor = et::ChoirChord::Major;
-
 double expectedRatio(int chord, int member)
 {
     return static_cast<double>(kExpected[chord][member].num) / static_cast<double>(kExpected[chord][member].den);
