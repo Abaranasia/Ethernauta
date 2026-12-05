@@ -172,7 +172,11 @@ ctest --test-dir build-plugin-release -C Release -R "CPU budget" --output-on-fai
 
 Using a local JUCE (`ETHERNAUTA_JUCE_DIR`) bypasses the pinned download and prints a CMake warning.
 
-Host validation: `pluginval --strictness-level 10 --validate <path to .vst3>`.
+Host validation: `pluginval --strictness-level 10 --timeout-ms 120000 --validate <path to Release .vst3>`
+(built above; the `.vst3` is under `build-plugin-release/Source/plugin/EthernautaPlugin_artefacts/Release/VST3/`).
+CI runs this in the informational job `windows-msvc-plugin-release` with pluginval v1.0.4, downloaded
+hash-pinned (see `ci.yml`), and uploads the log as the `pluginval-log` artifact. GUI tests are kept on
+(`--skip-gui-tests` is the fallback if they hang on a headless runner).
 
 Other options: `-DETHERNAUTA_JUCE_DIR=<path>`, `-DETHERNAUTA_JUCE_FETCH=OFF`, `-DETHERNAUTA_SANITIZE=ON` (clang/gcc).
 

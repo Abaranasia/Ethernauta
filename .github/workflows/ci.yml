@@ -111,3 +111,78 @@ jobs:
       # Core tests plus the plugin-layer tests (state, parameters, audio, editor).
       - name: Test
         run: ctest --test-dir build-plugin -C Debug --output-on-failure
+
+  # Informational for now, like windows-msvc-plugin. Promote to a blocking gate (drop
+  # continue-on-error) once it has been green on a few consecutive runs on main.
+  windows-msvc-plugin-release:
+    name: Windows MSVC plugin Release + pluginval (informational)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    continue-on-error: true
+    env:
+      # Pinned pluginval release. The SHA256 below is trust-on-first-use: it was computed from the
+      # official pluginval_Windows.zip release asset of this tag, and the download is verified
+      # against it. To bump: change both values together after recomputing the hash.
+      PLUGINVAL_VERSION: v1.0.4
+      PLUGINVAL_SHA256: c08e61ce3b96db41636f8ec7e76f4c7e2c13ebdac7fa1b5a1f52b4f32ec715ab
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Cache fetched JUCE
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: build-plugin-release/_deps
+          key: ${{ runner.os }}-juce-release-${{ hashFiles('cmake/JucePin.cmake') }}
+
+      - name: Configure
+        run: cmake -S . -B build-plugin-release -A x64 -DETHERNAUTA_BUILD_PLUGIN=ON
+
+      - name: Build plugin and tests (Release)
+        run: cmake --build build-plugin-release --config Release --target ALL_BUILD EthernautaPlugin_VST3 ethernauta_plugin_tests --parallel
+
+      # Release also activates the CPU budget test, which reports as skipped in Debug.
+      - name: Test (Release)
+        run: ctest --test-dir build-plugin-release -C Release --output-on-failure
+
+      - name: Download pluginval (pinned, hash-verified)
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'pluginval'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          $zip = Join-Path $dir 'pluginval_Windows.zip'
+          Invoke-WebRequest -Uri "https://github.com/Tracktion/pluginval/releases/download/$env:PLUGINVAL_VERSION/pluginval_Windows.zip" -OutFile $zip
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash.ToLowerInvariant()
+          if ($actual -ne $env:PLUGINVAL_SHA256) {
+            throw "pluginval SHA256 mismatch: expected $env:PLUGINVAL_SHA256, got $actual"
+          }
+          Expand-Archive -Path $zip -DestinationPath (Join-Path $dir 'bin')
+
+      # Strictness 10 is the maximum (long, fuzzing tests). pluginval's own --timeout-ms stops a hung
+      # test with an error; the job timeout-minutes is the outer bound. GUI tests are kept on: they ran
+      # fine locally. If they hang on the headless runner, add --skip-gui-tests here. A hang shows up
+      # as a failed step with a timeout in the pluginval-log artifact; because this job is
+      # informational, look at that log after the first runs to decide on the fallback.
+      # The windows pluginval.exe is a GUI-subsystem program: called bare, PowerShell does not wait
+      # for it and leaves $LASTEXITCODE unset, so the step would pass without validating anything.
+      # Piping to Out-Host makes PowerShell wait, keeps the output in the job log and sets the code.
+      - name: pluginval (strictness 10)
+        shell: pwsh
+        run: |
+          $vst3 = Join-Path $env:GITHUB_WORKSPACE 'build-plugin-release/Source/plugin/EthernautaPlugin_artefacts/Release/VST3/Ethernauta.vst3'
+          $logs = Join-Path $env:RUNNER_TEMP 'pluginval-logs'
+          New-Item -ItemType Directory -Path $logs | Out-Null
+          & (Join-Path $env:RUNNER_TEMP 'pluginval/bin/pluginval.exe') `
+            --strictness-level 10 `
+            --timeout-ms 120000 `
+            --output-dir $logs `
+            --validate $vst3 | Out-Host
+          if ($null -eq $LASTEXITCODE) { throw 'pluginval did not report an exit code' }
+          exit $LASTEXITCODE
+
+      - name: Upload pluginval log
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pluginval-log
+          path: ${{ runner.temp }}/pluginval-logs
+          if-no-files-found: warn
