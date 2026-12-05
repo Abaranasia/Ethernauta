@@ -341,9 +341,9 @@ TEST_CASE("Choir resolver: 4+2 style layouts fill in order", "[choir][resolver]"
     }
 }
 
-TEST_CASE("Choir resolver: a triad then a four-note chord leaves voice 6 nowhere, 4+4 truncates choir 2", "[choir][resolver]")
+TEST_CASE("Choir resolver: Major+Dom7 and Dom7+Add9 are truncated to the six voices", "[choir][resolver]")
 {
-    // Major (3) + Dom7 (4) = 7 > 6: choir 2 holds members 0..2 only.
+    // Major (3) + Dom7 (4) = 7 > 6: choir 2 holds members 0..2 only (its fourth member does not fit).
     const int choirOf[6] = {0, 0, 0, 1, 1, 1};
     const int memberOf[6] = {0, 1, 2, 0, 1, 2};
     for (int v = 0; v < 6; ++v) {
@@ -420,4 +420,89 @@ TEST_CASE("Choir mode: the resolver ignores the per-voice tuning of other voices
     CHECK(e.targetHz(1, freeT, 200.0) == 200.0);
     CHECK(e.targetHz(2, choirPair(et::ChoirChord::Major, et::ChoirChord::Major), 1.0)
           == Approx(e.rootHz() * 1.5).epsilon(1e-12));
+}
+
+// ---- Chord on/off: an off chord takes zero voices ----------------------------------------------------
+
+TEST_CASE("Choir resolver: both chords on is identical to the default arguments", "[choir][resolver][toggle]")
+{
+    for (const auto c1 : kChords)
+        for (const auto c2 : kChords)
+            for (int v = -1; v <= 7; ++v) {
+                const auto a = et::resolveChoirSlot(c1, c2, v);
+                const auto b = et::resolveChoirSlot(c1, c2, v, true, true);
+                CHECK(a.choir == b.choir);
+                CHECK(a.member == b.member);
+            }
+}
+
+TEST_CASE("Choir resolver: an off choir 1 lets choir 2 start at voice 0", "[choir][resolver][toggle]")
+{
+    // Maj7 off, Dom7 on: Dom7 takes voices 0-3 (members 0-3); voices 4-5 are in no chord.
+    for (int v = 0; v < 6; ++v) {
+        const auto s = et::resolveChoirSlot(et::ChoirChord::Maj7, et::ChoirChord::Dom7, v, false, true);
+        INFO("voice " << v);
+        if (v < 4) {
+            CHECK(s.choir == 1);
+            CHECK(s.member == v);
+        } else {
+            CHECK_FALSE(s.inChoir());
+        }
+    }
+}
+
+TEST_CASE("Choir resolver: an off choir 2 leaves the voices after choir 1 in no chord", "[choir][resolver][toggle]")
+{
+    // Dom7 on (voices 0-3), Major off: voices 4 and 5 are leftover.
+    for (int v = 0; v < 6; ++v) {
+        const auto s = et::resolveChoirSlot(et::ChoirChord::Dom7, et::ChoirChord::Major, v, true, false);
+        INFO("voice " << v);
+        if (v < 4) {
+            CHECK(s.choir == 0);
+            CHECK(s.member == v);
+        } else {
+            CHECK_FALSE(s.inChoir());
+            CHECK(s.member == 0);
+        }
+    }
+}
+
+TEST_CASE("Choir resolver: both chords off leaves every voice in no chord", "[choir][resolver][toggle]")
+{
+    for (int v = -1; v <= 7; ++v) CHECK_FALSE(et::resolveChoirSlot(et::ChoirChord::Major, et::ChoirChord::Maj7, v, false, false).inChoir());
+    STATIC_REQUIRE(et::resolveChoirSlot(et::ChoirChord::Major, et::ChoirChord::Major, 0, false, true).choir == 1);
+}
+
+TEST_CASE("Choir mode: the engine honours the chord on flags", "[choir][engine][toggle]")
+{
+    et::TuningEngine e;
+    e.setRoot(45.0);
+    const double root = e.rootHz();
+    auto t = choirPair(et::ChoirChord::Major, et::ChoirChord::Minor);
+    SECTION("default flags are both on")
+    {
+        CHECK(t.choirOn[0]);
+        CHECK(t.choirOn[1]);
+    }
+    SECTION("choir 1 off: choir 2 (Minor) takes voices 0-2, the rest play their own pitch")
+    {
+        t.choirOn[0] = false;
+        const double want[3] = {root, root * 6.0 / 5.0, root * 3.0 / 2.0};
+        for (int v = 0; v < 3; ++v) CHECK(e.targetHz(v, t, 12345.0) == Approx(want[v]).epsilon(1e-12));
+        for (int v = 3; v < 6; ++v) CHECK(e.targetHz(v, t, 200.0 + v) == 200.0 + v);
+    }
+    SECTION("choir 2 off: voices 3-5 fall back to Free, octave ignored")
+    {
+        t.choirOn[1] = false;
+        t.octave = 1;
+        CHECK(e.targetHz(0, t, 1.0) == Approx(root * 2.0).epsilon(1e-12));
+        CHECK(e.targetHz(3, t, 321.5) == 321.5);
+        CHECK(e.targetHz(5, t, 99.0) == 99.0);
+    }
+    SECTION("both off: every Choir voice plays its own pitch")
+    {
+        t.choirOn[0] = false;
+        t.choirOn[1] = false;
+        for (int v = 0; v < 6; ++v) CHECK(e.targetHz(v, t, 150.0 + v) == 150.0 + v);
+    }
 }

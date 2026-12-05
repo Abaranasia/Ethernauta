@@ -30,6 +30,7 @@ private:
 
     using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
     using ComboAttachment = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
+    using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;
 
     // Parameter listener: any of the six latch parameters, or any parameter a link can copy or select, moved (UI, automation or a state load), on
     // whatever thread. On the message thread the button is refreshed at once; from any other thread the
@@ -55,6 +56,8 @@ private:
     // picks the chord its Choir-tuned voices sing.
     std::array<juce::Label, ethernauta::plugin::kNumChoirs> choirLabels_;
     std::array<juce::ComboBox, ethernauta::plugin::kNumChoirs> choirChords_;
+    // One On toggle per chord: an off chord takes no voices (the other chord then fills from voice 1).
+    std::array<juce::ToggleButton, ethernauta::plugin::kNumChoirs> choirOn_;
     // Slow per-member pitch drift of the Choir-tuned voices (global depth in cents).
     juce::Label choirDriftLabel_;
     juce::Slider choirDrift_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
@@ -68,6 +71,7 @@ private:
     std::unique_ptr<SliderAttachment> rootAttachment_; // after the slider it points at
     std::unique_ptr<SliderAttachment> snapHysteresisAttachment_;
     std::array<std::unique_ptr<ComboAttachment>, ethernauta::plugin::kNumChoirs> choirChordAttachments_;
+    std::array<std::unique_ptr<ButtonAttachment>, ethernauta::plugin::kNumChoirs> choirOnAttachments_;
     std::unique_ptr<SliderAttachment> choirDriftAttachment_;
     std::unique_ptr<SliderAttachment> masterAttachment_;
 

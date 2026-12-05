@@ -34,6 +34,8 @@ EthernautaAudioProcessor::EthernautaAudioProcessor()
     snapHysteresis_ = apvts_.getRawParameterValue(ethernauta::plugin::kSnapHysteresisParamId);
     for (int c = 0; c < ethernauta::plugin::kNumChoirs; ++c)
         choirChord_[static_cast<std::size_t>(c)] = apvts_.getRawParameterValue(ethernauta::plugin::kChoirChordParamIds[c]);
+    for (int c = 0; c < ethernauta::plugin::kNumChoirs; ++c)
+        choirOn_[static_cast<std::size_t>(c)] = apvts_.getRawParameterValue(ethernauta::plugin::kChoirOnParamIds[c]);
     choirDrift_ = apvts_.getRawParameterValue(ethernauta::plugin::kChoirDriftParamId);
     masterGain_ = apvts_.getRawParameterValue(ethernauta::plugin::kMasterGainParamId);
     // Each voice drifts on its own LFO (rates and phases follow the voice index).
@@ -97,6 +99,9 @@ void EthernautaAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         chords[c] = static_cast<ethernauta::ChoirChord>(
             std::clamp(static_cast<int>(std::lround(choirChord_[c]->load(std::memory_order_relaxed))), 0,
                        ethernauta::kNumChoirChords - 1));
+    // An off chord takes no voices: the chords that remain fill the voices in order (see resolveChoirSlot).
+    std::array<bool, ethernauta::plugin::kNumChoirs> chordOn{};
+    for (std::size_t c = 0; c < chordOn.size(); ++c) chordOn[c] = choirOn_[c]->load(std::memory_order_relaxed) >= 0.5f;
     float* left = buffer.getWritePointer(0);
     for (std::size_t i = 0; i < voices_.size(); ++i) {
         const auto s = ethernauta::resolveLinkedSettings(static_cast<int>(i), linkChoices.data(), stored.data(), kVoices);
@@ -110,6 +115,8 @@ void EthernautaAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         // Both chords are global; chords fill the voices in order (only used in Choir mode).
         vt.choirChords[0] = chords[0];
         vt.choirChords[1] = chords[1];
+        vt.choirOn[0] = chordOn[0];
+        vt.choirOn[1] = chordOn[1];
         const double freeHz = ethernauta::pitchToHz(s.pitch, 0.0f);
 
         auto& voice = voices_[i];
@@ -118,7 +125,7 @@ void EthernautaAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         voice.setFrequencyHz(tuner_.targetHz(static_cast<int>(i), vt, freeHz));
         // Drift belongs to voices actually inside a chord: Choir mode and a chord slot. Every other voice
         // (other modes, or a Choir-tuned leftover that plays like Free) passes depth 0 (exactly no drift).
-        const bool inChord = ethernauta::resolveChoirSlot(chords[0], chords[1], static_cast<int>(i)).inChoir();
+        const bool inChord = ethernauta::resolveChoirSlot(chords[0], chords[1], static_cast<int>(i), chordOn[0], chordOn[1]).inChoir();
         voice.setDriftDepth(vt.mode == ethernauta::TuningMode::Choir && inChord ? choirDriftCents : 0.0f);
         voice.setLatched(s.latch); // last: the rest is final when the gate opens
         voice.process(left, numSamples);
@@ -169,6 +176,8 @@ void EthernautaAudioProcessor::setStateInformation(const void* data, int sizeInB
     if (savedVersion < 6) resetMasterParameterToDefault();
     // Schema 7 added voice linking: an older preset has no links, so every voice stays unlinked, as it sounded.
     if (savedVersion < 7) resetLinkParametersToDefaults();
+    // Schema 8 added the chord toggles: an older preset has none, so both chords stay on, as it sounded.
+    if (savedVersion < 8) resetChoirOnParametersToDefaults();
     apvts_.state.setProperty(kSchemaVersionKey, ethernauta::plugin::kStateSchemaVersion, nullptr);
 }
 
@@ -219,6 +228,12 @@ void EthernautaAudioProcessor::resetLinkParametersToDefaults()
     for (int i = 0; i < ethernauta::plugin::kNumVoices; ++i)
         if (auto* p = apvts_.getParameter(ethernauta::plugin::parameterId(i, ethernauta::plugin::VoiceParam::Link)))
             p->setValueNotifyingHost(p->getDefaultValue());
+}
+
+void EthernautaAudioProcessor::resetChoirOnParametersToDefaults()
+{
+    for (const char* id : ethernauta::plugin::kChoirOnParamIds)
+        if (auto* p = apvts_.getParameter(id)) p->setValueNotifyingHost(p->getDefaultValue());
 }
 
 bool EthernautaAudioProcessor::allVoicesLatched() const noexcept

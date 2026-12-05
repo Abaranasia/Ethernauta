@@ -26,6 +26,8 @@ struct VoiceTuning {
     // Choir mode only: the chord of each choir (global, same for every voice). Chords fill the voices in
     // order (see resolveChoirSlot in Choir.h); a Choir-tuned voice in no chord plays like Free.
     ChoirChord choirChords[2] = {ChoirChord::Major, ChoirChord::Major};
+    // Whether each choir is switched on (global). An off choir takes no voices (see resolveChoirSlot).
+    bool choirOn[2] = {true, true};
 };
 
 // Computes each voice's target frequency from ONE shared root, never neighbour to neighbour, so
@@ -38,7 +40,7 @@ struct VoiceTuning {
 //                  root, octave kept, pulled with snapStrength; see JustSnap.h
 //   Degree         root * ratio(degree) * 2^octave; ignores the voice's own frequency
 //   Choir          root * choirRatio(chord, member) * 2^octave, where the chord and member come from
-//                  resolveChoirSlot(choirChords[0], choirChords[1], voice) (see Choir.h); ignores the
+//                  resolveChoirSlot(choirChords[0], choirChords[1], voice, choirOn[0], choirOn[1]) (see Choir.h); ignores the
 //                  voice's own frequency. A voice in no chord falls back to Free (its own frequency).
 //
 // Snapping has hysteresis: a voice leaves its current grid point only once another point is more than

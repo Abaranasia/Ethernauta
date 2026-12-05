@@ -162,6 +162,14 @@ void addLinkParameters(juce::AudioProcessorValueTreeState::ParameterLayout& layo
             "Voice " + juce::String(voiceIndex + 1) + " Link", names, 0));
 }
 
+void addChoirOnParameters(juce::AudioProcessorValueTreeState::ParameterLayout& layout)
+{
+    for (int choir = 0; choir < kNumChoirs; ++choir)
+        layout.add(std::make_unique<juce::AudioParameterBool>(
+            juce::ParameterID{kChoirOnParamIds[choir], kChoirOnParameterVersion},
+            "Choir " + juce::String(choir + 1) + " On", true));
+}
+
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
 {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
@@ -176,6 +184,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     addDriftParameters(layout);
     addMasterParameters(layout);
     addLinkParameters(layout);
+    addChoirOnParameters(layout);
     return layout;
 }
 

@@ -8,6 +8,7 @@
 #include <ethernauta/Tuning.h>
 #include <ethernauta/VoiceParams.h>
 
+#include <algorithm>
 #include <set>
 #include <string>
 
@@ -49,6 +50,9 @@ TEST_CASE("Parameter order is append-only so index-based host automation survive
     expected.push_back("master_gain");
     // Then the voice links (appended after the master volume, indices 54..59 zero-based).
     for (int v = 0; v < ep::kNumVoices; ++v) expected.push_back(voiceId(v, "link"));
+    // Then the chord on/off toggles (appended after the voice links, indices 60 and 61 zero-based).
+    expected.push_back("choir1_on");
+    expected.push_back("choir2_on");
     REQUIRE(expected.size() == static_cast<std::size_t>(ep::kTotalParams));
 
     for (int i = 0; i < params.size(); ++i) {
@@ -92,6 +96,21 @@ TEST_CASE("Every voice has its stable parameter IDs", "[plugin][params]")
     CHECK(std::string(ep::kChoir2ChordParamId) == "choir2_chord");
     CHECK(std::string(ep::kChoirDriftParamId) == "choir_drift");
     CHECK(std::string(ep::kMasterGainParamId) == "master_gain");
+    CHECK(std::string(ep::kChoir1OnParamId) == "choir1_on");
+    CHECK(std::string(ep::kChoir2OnParamId) == "choir2_on");
+}
+
+TEST_CASE("The chord on/off toggles are bool parameters that default to on", "[plugin][params][choir][toggle]")
+{
+    EthernautaAudioProcessor proc;
+    for (const char* id : {"choir1_on", "choir2_on"}) {
+        INFO(id);
+        auto* p = dynamic_cast<juce::AudioParameterBool*>(proc.getValueTreeState().getParameter(id));
+        REQUIRE(p != nullptr);
+        CHECK(p->get());
+        CHECK(param(proc, id).getDefaultValue() == 1.0f);
+        CHECK(raw(proc, id) == 1.0f);
+    }
 }
 
 TEST_CASE("Tuning parameters expose the documented ranges and defaults", "[plugin][params][tuning]")
@@ -157,8 +176,8 @@ TEST_CASE("Existing parameters keep their IDs at their original indices", "[plug
 TEST_CASE("Snap parameters expose the documented ranges and defaults", "[plugin][params][snap]")
 {
     EthernautaAudioProcessor proc;
-    CHECK(ep::kTotalParams == 60); // 50 before the choir chords, 52 before the choir drift, 53 before the master, 54 before the links
-    CHECK(proc.getParameters().size() == 60);
+    CHECK(ep::kTotalParams == 62); // 50 before the choir chords, 52 before the choir drift, 53 before the master, 54 before the links
+    CHECK(proc.getParameters().size() == 62);
 
     for (int v = 0; v < ep::kNumVoices; ++v) {
         INFO("voice " << v + 1);
@@ -226,7 +245,7 @@ TEST_CASE("Master gain parameter exposes the documented range and default", "[pl
     CHECK(master.getText(master.convertTo0to1(-6.0f), 32) == "-6.0");
     CHECK(master.getText(master.convertTo0to1(-60.0f), 32) == "-inf"); // muted, like the voice gain
     // Its index is the one after the choir drift (the voice links follow it).
-    CHECK(proc.getParameters().size() == 60);
+    CHECK(proc.getParameters().size() == 62);
     const auto* last = dynamic_cast<juce::HostedAudioProcessorParameter*>(proc.getParameters()[53]);
     REQUIRE(last != nullptr);
     CHECK(last->getParameterID().toStdString() == "master_gain");
@@ -438,6 +457,39 @@ TEST_CASE("Editor can be created at a fixed size", "[plugin][editor]")
     }
     CHECK(masterSliders == 1);
     CHECK(latchButtons == 1);
+}
+
+TEST_CASE("The editor has one On toggle per chord, attached to the chord on/off parameters",
+          "[plugin][editor][choir][toggle]")
+{
+    EthernautaAudioProcessor proc;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    REQUIRE(editor != nullptr);
+    std::vector<juce::ToggleButton*> toggles;
+    for (auto* child : editor->getChildren())
+        if (auto* t = dynamic_cast<juce::ToggleButton*>(child)) toggles.push_back(t);
+    REQUIRE(static_cast<int>(toggles.size()) == ep::kNumChoirs);
+    for (auto* t : toggles) {
+        CHECK(t->getButtonText() == "On");
+        CHECK(t->getToggleState()); // on by default
+        CHECK(t->isVisible());
+        CHECK(editor->getLocalBounds().contains(t->getBounds()));
+        for (auto* other : editor->getChildren()) {
+            if (other == t) continue;
+            INFO("overlaps a sibling");
+            CHECK_FALSE(t->getBounds().intersects(other->getBounds()));
+        }
+    }
+    // Left to right they are choir 1 then choir 2: the parameter drives the button.
+    std::sort(toggles.begin(), toggles.end(), [](auto* a, auto* b) { return a->getX() < b->getX(); });
+    setPlain(proc, "choir1_on", 0.0f);
+    CHECK_FALSE(toggles[0]->getToggleState());
+    CHECK(toggles[1]->getToggleState());
+    setPlain(proc, "choir2_on", 0.0f);
+    CHECK_FALSE(toggles[1]->getToggleState());
+    // And the button drives the parameter.
+    toggles[0]->setToggleState(true, juce::sendNotificationSync);
+    CHECK(raw(proc, "choir1_on") == 1.0f);
 }
 
 TEST_CASE("The Latch All button follows the latch parameters and drives them", "[plugin][editor][latchall]")
