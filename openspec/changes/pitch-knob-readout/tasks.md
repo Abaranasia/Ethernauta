@@ -27,21 +27,21 @@ Fallback if the diff passes 800: core (P1) as PR 1, plugin+editor+docs (P2-P4) a
 
 ## Phase 1: Core (strict TDD: RED -> see fail for the right reason -> GREEN -> see pass)
 
-- [ ] 1.1 RED `tests/test_voice_target.cpp` (register in `tests/CMakeLists.txt` after test_chord_role.cpp ~:39): `hzToMidiNote` round trip (A4=69, 0 for hz<=0/NaN). Fails: symbol missing.
-- [ ] 1.2 GREEN `Source/core/include/ethernauta/Tuning.h`: `hzToMidiNote` = 69+12*log2(hz/440).
-- [ ] 1.3 RED same file: `TuningEngine::rootNoteToHz(n, cents)` == old `setRoot` result exactly (`==`).
-- [ ] 1.4 GREEN `TuningEngine.{h,cpp}`: static `rootNoteToHz` (old body :96-100); `setRoot` delegates.
-- [ ] 1.5 RED `structuralTargetHz` per mode with hand formulas (Degree `root*ratio*exp2(oct)`; In chord `resolveChordRootHz(chordRootNote[c],root)*choirRatio*exp2`; Chord Tone same with `chordToneRatio`): Degree clamp, octave clamp +-3 (TuningEngine.h:14-15); Follow vs absolute chord root; Chord Tone on a switched-off chord; note 4 of a triad == root; leftover In-chord, Free/12-TET/Just, out-of-range voice -> 0.0.
-- [ ] 1.6 GREEN `TuningEngine.{h,cpp}`: `double structuralTargetHz(int, const VoiceTuning&, double) noexcept`, reusing anon `clampTo` (clamps as :110,:116).
-- [ ] 1.7 RED exact `==` bit-equality vs old formula: Degree, In chord, Chord Tone, AND leftover fall-through to Free with `mem.mode=Free`.
-- [ ] 1.8 GREEN refactor `TuningEngine::targetHz`: after `adoptPending`, `s=structuralTargetHz(...); if(s>0){mem.mode=tuning.mode; return s;}`; Degree/Choir/ChordTone cases -> `break`.
-- [ ] 1.9 Confirm existing core tests unchanged and green; helper pure, noexcept, allocation-free.
+- [x] 1.1 RED `tests/test_voice_target.cpp` (register in `tests/CMakeLists.txt` after test_chord_role.cpp ~:39): `hzToMidiNote` round trip (A4=69, 0 for hz<=0/NaN). Fails: symbol missing.
+- [x] 1.2 GREEN `Source/core/include/ethernauta/Tuning.h`: `hzToMidiNote` = 69+12*log2(hz/440).
+- [x] 1.3 RED same file: `TuningEngine::rootNoteToHz(n, cents)` == old `setRoot` result exactly (`==`).
+- [x] 1.4 GREEN `TuningEngine.{h,cpp}`: static `rootNoteToHz` (old body :96-100); `setRoot` delegates.
+- [x] 1.5 RED `structuralTargetHz` per mode with hand formulas (Degree `root*ratio*exp2(oct)`; In chord `resolveChordRootHz(chordRootNote[c],root)*choirRatio*exp2`; Chord Tone same with `chordToneRatio`): Degree clamp, octave clamp +-3 (TuningEngine.h:14-15); Follow vs absolute chord root; Chord Tone on a switched-off chord; note 4 of a triad == root; leftover In-chord, Free/12-TET/Just, out-of-range voice -> 0.0.
+- [x] 1.6 GREEN `TuningEngine.{h,cpp}`: `double structuralTargetHz(int, const VoiceTuning&, double) noexcept`, reusing anon `clampTo` (clamps as :110,:116).
+- [x] 1.7 RED exact `==` bit-equality vs old formula: Degree, In chord, Chord Tone, AND leftover fall-through to Free with `mem.mode=Free`.
+- [x] 1.8 GREEN refactor `TuningEngine::targetHz`: after `adoptPending`, `s=structuralTargetHz(...); if(s>0){mem.mode=tuning.mode; return s;}`; Degree/Choir/ChordTone cases -> `break`.
+- [x] 1.9 Confirm existing core tests unchanged and green; helper pure, noexcept, allocation-free.
 
 ## Phase 2: Plugin helpers
 
-- [ ] 2.1 RED `Tests/plugin/test_plugin_params.cpp`: `makeVoiceTuning`/`chordFromRaw` mapping equals pre-extraction values; chord roots assigned AFTER link resolution.
-- [ ] 2.2 GREEN `Source/plugin/ParameterLayout.h`: move `makeVoiceTuning`, `ChordGlobals`, `chordFromRaw` from `PluginProcessor.cpp` ~118-135 (pure, noexcept, allocation-free).
-- [ ] 2.3 `PluginProcessor.cpp`: build `ChordGlobals` ONCE per block outside the voice loop; call helpers; chord roots set after link resolution; no behaviour change.
+- [x] 2.1 RED `Tests/plugin/test_plugin_params.cpp`: `makeVoiceTuning`/`chordFromRaw` mapping equals pre-extraction values; chord roots assigned AFTER link resolution.
+- [x] 2.2 GREEN `Source/plugin/ParameterLayout.h`: move `makeVoiceTuning`, `ChordGlobals`, `chordFromRaw` from `PluginProcessor.cpp` ~118-135 (pure, noexcept, allocation-free).
+- [x] 2.3 `PluginProcessor.cpp`: build `ChordGlobals` ONCE per block outside the voice loop; call helpers; chord roots set after link resolution; no behaviour change.
 
 ## Phase 3: Editor
 

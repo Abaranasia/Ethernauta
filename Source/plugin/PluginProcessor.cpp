@@ -100,39 +100,21 @@ void EthernautaAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         s.latch = p.latch->load(std::memory_order_relaxed) >= 0.5f;
         linkChoices[i] = static_cast<int>(std::lround(p.link->load(std::memory_order_relaxed)));
     }
-    std::array<ethernauta::ChoirChord, ethernauta::plugin::kNumChoirs> chords{};
-    for (std::size_t c = 0; c < chords.size(); ++c)
-        chords[c] = static_cast<ethernauta::ChoirChord>(
-            std::clamp(static_cast<int>(std::lround(choirChord_[c]->load(std::memory_order_relaxed))), 0,
-                       ethernauta::kNumChoirChords - 1));
-    // An off chord takes no voices: the chords that remain fill the voices in order (see resolveChoirSlot).
-    std::array<bool, ethernauta::plugin::kNumChoirs> chordOn{};
-    for (std::size_t c = 0; c < chordOn.size(); ++c) chordOn[c] = choirOn_[c]->load(std::memory_order_relaxed) >= 0.5f;
-    // Per-chord roots, read once per block like the chords (11 = Follow the global root; the core sanitises).
-    std::array<double, ethernauta::plugin::kNumChoirs> chordRoots{};
-    for (std::size_t c = 0; c < chordRoots.size(); ++c)
-        chordRoots[c] = static_cast<double>(choirRoot_[c]->load(std::memory_order_relaxed));
+    // The chord globals, read ONCE per block (outside the voice loop) from the atomics. An off chord takes no
+    // voices: the chords that remain fill the voices in order (see resolveChoirSlot). The roots are raw
+    // (11 = Follow the global root; the core sanitises).
+    ethernauta::plugin::ChordGlobals chordGlobals;
+    for (std::size_t c = 0; c < static_cast<std::size_t>(ethernauta::plugin::kNumChoirs); ++c) {
+        chordGlobals.chords[c] = ethernauta::plugin::chordFromRaw(choirChord_[c]->load(std::memory_order_relaxed));
+        chordGlobals.on[c] = choirOn_[c]->load(std::memory_order_relaxed) >= 0.5f;
+        chordGlobals.roots[c] = static_cast<double>(choirRoot_[c]->load(std::memory_order_relaxed));
+    }
     float* left = buffer.getWritePointer(0);
     for (std::size_t i = 0; i < voices_.size(); ++i) {
+        // Link resolution first; the chord globals are assigned after it inside makeVoiceTuning, so a follower
+        // takes its source's settings but never copies the (global) chord values.
         const auto s = ethernauta::resolveLinkedSettings(static_cast<int>(i), linkChoices.data(), stored.data(), kVoices);
-        ethernauta::VoiceTuning vt;
-        vt.mode = static_cast<ethernauta::TuningMode>(
-            std::clamp(static_cast<int>(std::lround(s.tuning)), 0, ethernauta::kNumTuningModes - 1));
-        vt.degree = static_cast<int>(std::lround(s.degree));
-        vt.octave = static_cast<int>(std::lround(s.octave));
-        vt.snapStrength = static_cast<double>(s.snap);
-        // Chord Tone only: which choir's chord and which note (a note past the chord's size resolves to the root).
-        vt.toneChoir = std::clamp(static_cast<int>(std::lround(s.toneChord)), 0, ethernauta::plugin::kNumChoirs - 1);
-        vt.toneNote = std::clamp(static_cast<int>(std::lround(s.toneNote)), 0, ethernauta::plugin::kNumToneNoteChoices - 1);
-        vt.snapHysteresisCents = snapHysteresis;
-        // Both chords are global; chords fill the voices in order (only used in Choir mode).
-        vt.choirChords[0] = chords[0];
-        vt.choirChords[1] = chords[1];
-        vt.choirOn[0] = chordOn[0];
-        vt.choirOn[1] = chordOn[1];
-        // Chord roots are global too: assigned here, after link resolution, so a follower never copies them.
-        vt.chordRootNote[0] = chordRoots[0];
-        vt.chordRootNote[1] = chordRoots[1];
+        const ethernauta::VoiceTuning vt = ethernauta::plugin::makeVoiceTuning(s, chordGlobals, snapHysteresis);
         const double freeHz = ethernauta::pitchToHz(s.pitch, 0.0f);
 
         auto& voice = voices_[i];
@@ -141,7 +123,8 @@ void EthernautaAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         voice.setFrequencyHz(tuner_.targetHz(static_cast<int>(i), vt, freeHz));
         // Drift belongs to voices actually inside a chord: Choir mode and a chord slot. Every other voice
         // (other modes, or a Choir-tuned leftover that plays like Free) passes depth 0 (exactly no drift).
-        const bool inChord = ethernauta::resolveChoirSlot(chords[0], chords[1], static_cast<int>(i), chordOn[0], chordOn[1]).inChoir();
+        const bool inChord = ethernauta::resolveChoirSlot(chordGlobals.chords[0], chordGlobals.chords[1], static_cast<int>(i),
+                                                          chordGlobals.on[0], chordGlobals.on[1]).inChoir();
         voice.setDriftDepth(vt.mode == ethernauta::TuningMode::Choir && inChord ? choirDriftCents : 0.0f);
         voice.setLatched(s.latch); // last: the rest is final when the gate opens
         voice.process(left, numSamples);

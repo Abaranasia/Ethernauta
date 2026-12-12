@@ -9,6 +9,7 @@
 #include <ethernauta/VoiceParams.h>
 
 #include <algorithm>
+#include <array>
 #include <set>
 #include <string>
 
@@ -1179,4 +1180,115 @@ TEST_CASE("The single program has a name: VST3 hosts and the VST3 validator reje
     REQUIRE(proc.getNumPrograms() == 1);
     CHECK(proc.getCurrentProgram() == 0);
     CHECK(proc.getProgramName(0).isNotEmpty());
+}
+
+// ---- makeVoiceTuning / ChordGlobals / chordFromRaw (extracted from processBlock; same mapping as before) ------
+
+TEST_CASE("chordFromRaw rounds and clamps a chord parameter value to a valid chord", "[plugin][params][tuning]")
+{
+    using ethernauta::ChoirChord;
+    CHECK(ep::chordFromRaw(0.0f) == ChoirChord::Major);
+    CHECK(ep::chordFromRaw(4.0f) == ChoirChord::Sus2);
+    CHECK(ep::chordFromRaw(4.4f) == ChoirChord::Sus2);
+    CHECK(ep::chordFromRaw(4.6f) == ChoirChord::Sus4);
+    CHECK(ep::chordFromRaw(6.5f) == ChoirChord::Min7); // lround rounds half away from zero
+    CHECK(ep::chordFromRaw(9.0f) == ChoirChord::Add9);
+    CHECK(ep::chordFromRaw(99.0f) == ChoirChord::Add9);
+    CHECK(ep::chordFromRaw(-3.0f) == ChoirChord::Major);
+}
+
+TEST_CASE("makeVoiceTuning maps resolved settings and chord globals exactly as processBlock always did",
+          "[plugin][params][tuning]")
+{
+    using ethernauta::ChoirChord;
+    using ethernauta::TuningMode;
+    ethernauta::LinkedVoiceSettings s;
+    s.tuning = 3.6f; // rounds to 4 = In chord
+    s.degree = 10.4f;
+    s.octave = -2.0f;
+    s.snap = 0.25f;
+    s.toneChord = 1.0f;
+    s.toneNote = 2.0f;
+    ep::ChordGlobals g;
+    g.chords[0] = ChoirChord::Minor;
+    g.chords[1] = ChoirChord::Dom7;
+    g.on[0] = false;
+    g.on[1] = true;
+    g.roots[0] = 52.0;
+    g.roots[1] = 11.0;
+    const auto t = ep::makeVoiceTuning(s, g, 7.5);
+    CHECK(t.mode == TuningMode::Choir);
+    CHECK(t.degree == 10);
+    CHECK(t.octave == -2);
+    CHECK(t.snapStrength == 0.25);
+    CHECK(t.toneChoir == 1);
+    CHECK(t.toneNote == 2);
+    CHECK(t.snapHysteresisCents == 7.5);
+    CHECK(t.choirChords[0] == ChoirChord::Minor);
+    CHECK(t.choirChords[1] == ChoirChord::Dom7);
+    CHECK_FALSE(t.choirOn[0]);
+    CHECK(t.choirOn[1]);
+    CHECK(t.chordRootNote[0] == 52.0);
+    CHECK(t.chordRootNote[1] == 11.0);
+}
+
+TEST_CASE("makeVoiceTuning clamps the tuning mode, the tone choir and the tone note", "[plugin][params][tuning]")
+{
+    using ethernauta::TuningMode;
+    const ep::ChordGlobals g;
+    ethernauta::LinkedVoiceSettings s;
+    s.tuning = 9.0f;
+    s.toneChord = 7.0f;
+    s.toneNote = 9.0f;
+    auto t = ep::makeVoiceTuning(s, g, 3.0);
+    CHECK(t.mode == TuningMode::ChordTone); // the last mode
+    CHECK(t.toneChoir == ep::kNumChoirs - 1);
+    CHECK(t.toneNote == ep::kNumToneNoteChoices - 1);
+    s.tuning = -2.0f;
+    s.toneChord = -1.0f;
+    s.toneNote = -4.0f;
+    t = ep::makeVoiceTuning(s, g, 3.0);
+    CHECK(t.mode == TuningMode::Free);
+    CHECK(t.toneChoir == 0);
+    CHECK(t.toneNote == 0);
+    s.tuning = 3.0f; // Degree: the degree and octave pass through unclamped (the core clamps them)
+    s.degree = 40.0f;
+    s.octave = -9.0f;
+    t = ep::makeVoiceTuning(s, g, 3.0);
+    CHECK(t.mode == TuningMode::Degree);
+    CHECK(t.degree == 40);
+    CHECK(t.octave == -9);
+}
+
+TEST_CASE("The default ChordGlobals are two Major chords, both on, both Following the global root", "[plugin][params][tuning]")
+{
+    const ep::ChordGlobals g;
+    for (int c = 0; c < ep::kNumChoirs; ++c) {
+        CHECK(g.chords[c] == ethernauta::ChoirChord::Major);
+        CHECK(g.on[c]);
+        CHECK(g.roots[c] == static_cast<double>(ethernauta::kChordRootFollow));
+    }
+}
+
+TEST_CASE("A follower takes its source's tuning but the chord globals, never the source's chord roots",
+          "[plugin][params][tuning][link]")
+{
+    using ethernauta::TuningMode;
+    constexpr int n = ep::kNumVoices;
+    std::array<ethernauta::LinkedVoiceSettings, n> stored;
+    std::array<int, n> links{};
+    stored[0].tuning = static_cast<float>(TuningMode::Degree);
+    stored[0].degree = 10.0f;
+    stored[2].tuning = 2.0f;                 // the follower's own mode is Just, replaced by the source's
+    links[2] = 1;                            // voice index 2 follows voice 1 (choice 1 = V1)
+    ep::ChordGlobals g;
+    g.roots[0] = 52.0;
+    g.roots[1] = 60.0;
+    const auto own = ep::makeVoiceTuning(stored[0], g, 3.0);
+    const auto resolved = ethernauta::resolveLinkedSettings(2, links.data(), stored.data(), n);
+    const auto follower = ep::makeVoiceTuning(resolved, g, 3.0);
+    CHECK(follower.mode == TuningMode::Degree);
+    CHECK(follower.degree == own.degree);
+    CHECK(follower.chordRootNote[0] == 52.0);
+    CHECK(follower.chordRootNote[1] == 60.0);
 }

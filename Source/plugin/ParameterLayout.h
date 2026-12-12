@@ -3,8 +3,11 @@
 #include <ethernauta/DriftLfo.h>
 #include <ethernauta/MasterVolume.h>
 #include <ethernauta/TuningEngine.h>
+#include <ethernauta/VoiceLink.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include <algorithm>
+#include <cmath>
 #include <string>
 
 namespace ethernauta::plugin {
@@ -178,6 +181,54 @@ static_assert(ethernauta::kChordRootFollow == static_cast<int>(kPitchMinNote) - 
               "Follow sits one below the lowest chord root");
 static_assert(ethernauta::kMinChordRootNote == static_cast<int>(kPitchMinNote), "chord roots share the pitch range");
 static_assert(ethernauta::kMaxChordRootNote == static_cast<int>(kPitchMaxNote), "chord roots share the pitch range");
+
+// ChordGlobals: the block-wide chord inputs of the tuning, shared by every voice (a voice's own chord role
+// comes from its position, see ethernauta::resolveChoirSlot). Built ONCE per block from the raw parameter values.
+//   chords  the chord type of each choir (already clamped to a valid ChoirChord)
+//   on      whether each chord is switched on (an off chord takes no voices)
+//   roots   each chord's raw root parameter, a MIDI note; ethernauta::kChordRootFollow (11) = Follow the global
+//           root. Not sanitised here: the core does that (ethernauta::resolveChordRootHz).
+struct ChordGlobals {
+    ethernauta::ChoirChord chords[kNumChoirs] = {ethernauta::ChoirChord::Major, ethernauta::ChoirChord::Major};
+    bool on[kNumChoirs] = {true, true};
+    double roots[kNumChoirs] = {static_cast<double>(ethernauta::kChordRootFollow),
+                                static_cast<double>(ethernauta::kChordRootFollow)};
+};
+
+// A chord parameter's raw value as a ChoirChord: rounded, then clamped to the valid chords. Pure, noexcept,
+// allocation-free, any thread.
+inline ethernauta::ChoirChord chordFromRaw(float raw) noexcept
+{
+    return static_cast<ethernauta::ChoirChord>(
+        std::clamp(static_cast<int>(std::lround(raw)), 0, ethernauta::kNumChoirChords - 1));
+}
+
+// The effective VoiceTuning of one voice: `s` is the voice's settings AFTER link resolution (a follower holds
+// its source's values), `g` the shared chord globals, `snapHysteresisCents` the global Just hysteresis. The
+// chord globals are assigned from `g`, never from `s`, so a follower never copies them. Pure, noexcept,
+// allocation-free, any thread: processBlock and the editor's readout both use it.
+inline ethernauta::VoiceTuning makeVoiceTuning(const ethernauta::LinkedVoiceSettings& s, const ChordGlobals& g,
+                                               double snapHysteresisCents) noexcept
+{
+    ethernauta::VoiceTuning vt;
+    vt.mode = static_cast<ethernauta::TuningMode>(
+        std::clamp(static_cast<int>(std::lround(s.tuning)), 0, ethernauta::kNumTuningModes - 1));
+    vt.degree = static_cast<int>(std::lround(s.degree));
+    vt.octave = static_cast<int>(std::lround(s.octave));
+    vt.snapStrength = static_cast<double>(s.snap);
+    // Chord Tone only: which choir's chord and which note (a note past the chord's size resolves to the root).
+    vt.toneChoir = std::clamp(static_cast<int>(std::lround(s.toneChord)), 0, kNumChoirs - 1);
+    vt.toneNote = std::clamp(static_cast<int>(std::lround(s.toneNote)), 0, kNumToneNoteChoices - 1);
+    vt.snapHysteresisCents = snapHysteresisCents;
+    // Both chords are global; chords fill the voices in order (only used in Choir mode).
+    // The chord roots are global too: taken from `g`, never from `s`, so a follower never copies them.
+    for (int c = 0; c < kNumChoirs; ++c) {
+        vt.choirChords[c] = g.chords[c];
+        vt.choirOn[c] = g.on[c];
+        vt.chordRootNote[c] = g.roots[c];
+    }
+    return vt;
+}
 
 // Appends the tuning root, the first global parameter.
 void addGlobalParameters(juce::AudioProcessorValueTreeState::ParameterLayout& layout);
