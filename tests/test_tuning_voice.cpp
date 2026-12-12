@@ -274,6 +274,60 @@ TEST_CASE("Rendered frequency follows a root change through the glide", "[voice]
     CHECK(hz == Approx(et::midiNoteToHz(50.0) * 1.5).epsilon(1e-3));
 }
 
+TEST_CASE("A chord-root change glides through the existing glide instead of stepping", "[voice][tuning][chordroot][glide]")
+{
+    constexpr double sr = 48000.0;
+    et::TuningEngine engine;
+    engine.setRoot(45.0);
+    et::VoiceTuning t;
+    t.mode = et::TuningMode::Choir; // voice 0 is member 0 (the root) of chord 1
+
+    const double a2 = engine.targetHz(0, t, 0.0);
+    auto v = makeSineAt(sr, a2);
+    testutil::render(v, 9600, 512); // sounding, glide settled
+
+    t.chordRootNote[0] = 52.0; // chord 1 moves to E3
+    const double e3 = engine.targetHz(0, t, 0.0);
+    REQUIRE(e3 == Approx(et::midiNoteToHz(52.0)).epsilon(1e-12));
+    v.setFrequencyHz(e3);
+    CHECK(v.targetFrequencyHz() == e3);
+
+    std::vector<float> one(1, 0.0f);
+    v.process(one.data(), 1);
+    CHECK(v.frequencyHz() > a2);
+    CHECK(v.frequencyHz() < a2 * 1.02); // starts next to the old pitch: not a step to E3
+
+    testutil::render(v, 48000 * 4, 512);
+    CHECK(v.frequencyHz() == Approx(e3).epsilon(1e-9));
+}
+
+TEST_CASE("Rendering with a chord root set is bit-identical for every block size", "[voice][tuning][chordroot][determinism]")
+{
+    // Retunes land on the same sample positions (multiples of 4096); only the block split differs.
+    constexpr int kSegment = 4096;
+    const double roots[] = {11.0, 52.0, 57.0, 11.0, 40.0}; // Follow, E3, A3, Follow, E2
+    auto renderAll = [&](int block, bool useRoots) {
+        et::TuningEngine engine;
+        engine.setRoot(45.0);
+        et::VoiceTuning t;
+        t.mode = et::TuningMode::Choir;
+        auto v = makeSine(48000.0, true);
+        std::vector<float> all;
+        for (const double r : roots) {
+            t.chordRootNote[0] = useRoots ? r : 11.0;
+            v.setFrequencyHz(engine.targetHz(0, t, 0.0));
+            const auto seg = testutil::render(v, kSegment, block);
+            all.insert(all.end(), seg.begin(), seg.end());
+        }
+        return all;
+    };
+    const auto reference = renderAll(512, true);
+    REQUIRE(testutil::rms(reference, 4800) > 0.1);
+    for (const int block : {1, 7, 4096}) REQUIRE(bitEqual(renderAll(block, true), reference));
+    // The chord root really is in effect: the same render with every chord on Follow differs.
+    CHECK_FALSE(bitEqual(renderAll(512, false), reference));
+}
+
 TEST_CASE("Unlatch then relatch with no process() in between never resumes a stale glide", "[voice][glide]")
 {
     constexpr double sr = 48000.0;

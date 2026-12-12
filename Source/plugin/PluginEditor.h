@@ -25,7 +25,8 @@ private:
     static constexpr int kPanelHeight = 658; // grew by the link row, the Chord Tone Chord and Note rows, the chord role badge and the Tuning/Degree captions
     static constexpr int kTopBarHeight = 40;
     static constexpr int kChoirBarHeight = 34; // second row: one chord selector per chord
-    static constexpr int kHintHeight = 20;     // one dimmed hint line under the chord row
+    static constexpr int kChordRootBarHeight = 34; // row under the chord row: one root slider per chord
+    static constexpr int kHintHeight = 20;    // one dimmed hint line under the chord row
     static constexpr int kMasterBarHeight = 34; // third row: Latch All button and master volume
     static constexpr int kMargin = 10;
 
@@ -59,6 +60,9 @@ private:
     std::array<juce::ComboBox, ethernauta::plugin::kNumChoirs> choirChords_;
     // One On toggle per chord: an off chord takes no voices (the other chord then fills from voice 1).
     std::array<juce::ToggleButton, ethernauta::plugin::kNumChoirs> choirOn_;
+    // Per-chord root (11 shows as "Follow" = the global root); used by In chord and Chord Tone only.
+    std::array<juce::Label, ethernauta::plugin::kNumChoirs> chordRootLabels_;
+    std::array<juce::Slider, ethernauta::plugin::kNumChoirs> chordRoots_;
     // Explains how a voice joins a chord (shown under the chord row).
     juce::Label chordHint_;
     // Slow per-member pitch drift of the Choir-tuned voices (global depth in cents).
@@ -78,6 +82,7 @@ private:
     std::unique_ptr<SliderAttachment> snapHysteresisAttachment_;
     std::array<std::unique_ptr<ComboAttachment>, ethernauta::plugin::kNumChoirs> choirChordAttachments_;
     std::array<std::unique_ptr<ButtonAttachment>, ethernauta::plugin::kNumChoirs> choirOnAttachments_;
+    std::array<std::unique_ptr<SliderAttachment>, ethernauta::plugin::kNumChoirs> chordRootAttachments_; // after chordRoots_
     std::unique_ptr<SliderAttachment> choirDriftAttachment_;
     std::unique_ptr<SliderAttachment> masterAttachment_;
 

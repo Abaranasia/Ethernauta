@@ -409,3 +409,141 @@ TEST_CASE("Extreme roots and inputs never produce NaN or infinity", "[tuning][en
     CHECK(e.targetHz(-1, tuning(et::TuningMode::Just), 321.0) == 321.0);
     CHECK(e.targetHz(et::TuningEngine::kMaxVoices, tuning(et::TuningMode::Just), 321.0) == 321.0);
 }
+
+// ---- Per-chord root (VoiceTuning::chordRootNote) ----
+
+namespace {
+et::VoiceTuning choirT(int octave = 0)
+{
+    et::VoiceTuning t;
+    t.mode = et::TuningMode::Choir;
+    t.octave = octave;
+    return t;
+}
+
+et::VoiceTuning toneT(int toneChoir, int toneNote, int octave = 0)
+{
+    et::VoiceTuning t;
+    t.mode = et::TuningMode::ChordTone;
+    t.toneChoir = toneChoir;
+    t.toneNote = toneNote;
+    t.octave = octave;
+    return t;
+}
+} // namespace
+
+TEST_CASE("Chord root: the default is Follow for both chords", "[tuning][chordroot]")
+{
+    const et::VoiceTuning t;
+    CHECK(t.chordRootNote[0] == static_cast<double>(et::kChordRootFollow));
+    CHECK(t.chordRootNote[1] == static_cast<double>(et::kChordRootFollow));
+}
+
+TEST_CASE("Chord root: Follow is bit-identical to the global-root expression for Choir and Chord Tone",
+          "[tuning][chordroot]")
+{
+    et::TuningEngine e;
+    e.setRoot(45.0, 13.0); // a root with cents, so the global root is not a whole note
+    const double root = e.rootHz();
+    for (const auto chord : {et::ChoirChord::Major, et::ChoirChord::Dom7, et::ChoirChord::Min7}) {
+        for (const int octave : {-1, 0, 2}) {
+            for (int voice = 0; voice < 6; ++voice) {
+                et::VoiceTuning t = choirT(octave);
+                t.choirChords[0] = t.choirChords[1] = chord;
+                const et::ChoirSlot slot = et::resolveChoirSlot(chord, chord, voice);
+                // The exact pre-change expression, operand order included.
+                const double before = root * et::choirRatio(chord, slot.member) * std::exp2(static_cast<double>(octave));
+                CHECK(e.targetHz(voice, t, 1.0) == before);
+            }
+            for (int note = 0; note < 4; ++note) {
+                et::VoiceTuning t = toneT(1, note, octave);
+                t.choirChords[1] = chord;
+                const double before = root * et::chordToneRatio(chord, note) * std::exp2(static_cast<double>(octave));
+                CHECK(e.targetHz(0, t, 1.0) == before);
+            }
+        }
+    }
+}
+
+TEST_CASE("Chord root: two chords sound on two roots (global A2, chord 1 Follow, chord 2 E3)", "[tuning][chordroot]")
+{
+    et::TuningEngine e;
+    e.setRoot(45.0); // A2, 110 Hz
+    et::VoiceTuning t = choirT();
+    t.choirChords[0] = et::ChoirChord::Major;
+    t.choirChords[1] = et::ChoirChord::Minor;
+    t.chordRootNote[1] = 52.0; // E3
+    const double e3 = et::pitchToHz(52.0f, 0.0f);
+    // Voices 0-2 are chord 1 (Follow: A2), voices 3-5 are chord 2 (E3).
+    CHECK(e.targetHz(0, t, 1.0) == e.rootHz());
+    CHECK(e.targetHz(1, t, 1.0) == e.rootHz() * 5.0 / 4.0);
+    CHECK(e.targetHz(2, t, 1.0) == e.rootHz() * 3.0 / 2.0);
+    CHECK(e.targetHz(3, t, 1.0) == e3);
+    CHECK(e.targetHz(4, t, 1.0) == e3 * 6.0 / 5.0);
+    CHECK(e.targetHz(5, t, 1.0) == e3 * 3.0 / 2.0);
+}
+
+TEST_CASE("Chord root: an explicit root is absolute and does not move with the global root", "[tuning][chordroot]")
+{
+    et::TuningEngine e;
+    e.setRoot(45.0);
+    et::VoiceTuning t = choirT();
+    t.chordRootNote[1] = 52.0;
+    const double before2 = e.targetHz(3, t, 1.0);
+    const double before1 = e.targetHz(0, t, 1.0);
+    e.setRoot(50.0);
+    CHECK(e.targetHz(3, t, 1.0) == before2);  // chord 2: absolute, unchanged
+    CHECK(e.targetHz(0, t, 1.0) != before1);  // chord 1: Follow, moved with the global root
+    CHECK(e.targetHz(0, t, 1.0) == e.rootHz());
+}
+
+TEST_CASE("Chord root: Chord Tone uses the selected chord's root, even when that chord is off", "[tuning][chordroot]")
+{
+    et::TuningEngine e;
+    e.setRoot(45.0);
+    et::VoiceTuning t = toneT(1, 2); // note 3 of chord 2
+    t.choirChords[1] = et::ChoirChord::Major;
+    t.choirOn[1] = false;
+    t.chordRootNote[1] = 52.0;
+    CHECK(e.targetHz(0, t, 1.0) == et::pitchToHz(52.0f, 0.0f) * 3.0 / 2.0);
+    // The other chord's root is irrelevant to a voice on chord 2, and vice versa.
+    t.chordRootNote[0] = 60.0;
+    CHECK(e.targetHz(0, t, 1.0) == et::pitchToHz(52.0f, 0.0f) * 3.0 / 2.0);
+    t.toneChoir = 0;
+    CHECK(e.targetHz(0, t, 1.0) == et::pitchToHz(60.0f, 0.0f) * 3.0 / 2.0);
+}
+
+TEST_CASE("Chord root: a Choir voice in no chord keeps playing its own pitch", "[tuning][chordroot]")
+{
+    et::TuningEngine e;
+    e.setRoot(45.0);
+    et::VoiceTuning t = choirT(1); // octave must not apply either: it plays like Free
+    t.chordRootNote[0] = 60.0;
+    t.chordRootNote[1] = 52.0;
+    CHECK(e.targetHz(6, t, 432.1) == 432.1);
+    CHECK(e.targetHz(9, t, 77.7) == 77.7);
+}
+
+TEST_CASE("Chord root: Free, 12-TET, Just and Degree ignore it, snap keys included", "[tuning][chordroot]")
+{
+    et::TuningEngine withRoots;
+    et::TuningEngine plain;
+    withRoots.setRoot(45.0);
+    plain.setRoot(45.0);
+    const et::TuningMode modes[] = {et::TuningMode::Free, et::TuningMode::EqualTempered, et::TuningMode::Just,
+                                    et::TuningMode::Degree};
+    // Walk a pitch across several snap points (and back) so the hysteresis memory is exercised.
+    const double centsPath[] = {0.0, 190.0, 196.0, 202.0, 498.0, 504.0, 702.0, 696.0, 100.0, 50.0, 1100.0};
+    for (const auto mode : modes) {
+        for (const double c : centsPath) {
+            et::VoiceTuning a = tuning(mode, 6, 1);
+            et::VoiceTuning b = a;
+            a.chordRootNote[0] = 60.0;
+            a.chordRootNote[1] = 96.0;
+            const double fa = above(withRoots, c);
+            const double fb = above(plain, c);
+            INFO("mode " << static_cast<int>(mode) << " cents " << c);
+            CHECK(withRoots.targetHz(2, a, fa) == plain.targetHz(2, b, fb));
+        }
+    }
+}

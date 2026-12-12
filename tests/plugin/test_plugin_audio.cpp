@@ -1171,3 +1171,156 @@ TEST_CASE("Chord Tone output is identical for every block size", "[plugin][audio
     }
     for (std::size_t i = 1; i < results.size(); ++i) REQUIRE(bitEqual(results[i].left, results[0].left));
 }
+
+// ---- Per-chord root wiring ----------------------------------------------------------------------------
+
+namespace {
+// Six Choir voices (Maj7 + Minor), or six Chord Tone voices on alternating chords and notes, global root `root`.
+void setupChordRootVoices(EthernautaAudioProcessor& p, bool chordTone, float root)
+{
+    setPlain(p, "root", root);
+    setPlain(p, ep::kChoir1ChordParamId, 6.0f); // Maj7
+    setPlain(p, ep::kChoir2ChordParamId, 1.0f); // Minor
+    for (int v = 0; v < ep::kNumVoices; ++v) {
+        if (chordTone) {
+            makeChordTone(p, v, v % 2, 1 + v % 3);
+        } else {
+            setPlain(p, voiceId(v, "tuning"), 4.0f);
+            setPlain(p, voiceId(v, "pitch"), 57.0f);
+        }
+    }
+}
+
+void setAllChoir(EthernautaAudioProcessor& p)
+{
+    for (int w = 0; w < ep::kNumVoices; ++w) setPlain(p, voiceId(w, "tuning"), 4.0f);
+}
+} // namespace
+
+TEST_CASE("Default chord roots render bit-identically to an explicit Follow, in Choir and Chord Tone modes",
+          "[plugin][audio][chordroot]")
+{
+    for (const bool chordTone : {false, true}) {
+        auto renderWith = [&](bool touch) {
+            EthernautaAudioProcessor p;
+            setupChordRootVoices(p, chordTone, 50.0f);
+            if (touch) {
+                setPlain(p, "choir1_root", 11.0f);
+                setPlain(p, "choir2_root", 11.0f);
+            }
+            for (int v = 0; v < ep::kNumVoices; ++v) latch(p, v);
+            prepare(p, 48000.0, 512);
+            return render(p, 8192, 512).left;
+        };
+        const auto reference = renderWith(false);
+        REQUIRE(rms(reference, 4096) > 0.01);
+        INFO((chordTone ? "Chord Tone" : "Choir"));
+        CHECK(bitEqual(renderWith(true), reference));
+    }
+}
+
+TEST_CASE("Two chords sound on two roots: chord 1 follows A2, chord 2 sits on E3", "[plugin][audio][chordroot]")
+{
+    constexpr double sr = 48000.0;
+    const double a2 = midiNoteToHz(45.0);
+    const double e3 = midiNoteToHz(52.0);
+    // Major + Minor triads: voices 0-2 are chord 1 (Follow), voices 3-5 are chord 2 (root E3).
+    const struct {
+        int voice;
+        double expected;
+    } cases[] = {{0, a2},          {1, a2 * 5.0 / 4.0},  {2, a2 * 3.0 / 2.0},
+                 {3, e3},          {4, e3 * 6.0 / 5.0},  {5, e3 * 3.0 / 2.0}};
+    for (const auto& c : cases) {
+        EthernautaAudioProcessor p;
+        setPlain(p, "root", 45.0f);
+        setPlain(p, ep::kChoir1ChordParamId, 0.0f);
+        setPlain(p, ep::kChoir2ChordParamId, 1.0f);
+        setPlain(p, "choir2_root", 52.0f);
+        setAllChoir(p);
+        const double hz = measureVoice(p, c.voice, sr);
+        INFO("voice " << c.voice + 1 << " measured " << hz);
+        CHECK(hz == Catch::Approx(c.expected).epsilon(1e-3));
+    }
+}
+
+TEST_CASE("A Chord Tone voice on a switched-off chord sounds from that chord's own root",
+          "[plugin][audio][chordroot][tone]")
+{
+    EthernautaAudioProcessor p;
+    setPlain(p, "root", 45.0f);
+    setPlain(p, ep::kChoir2ChordParamId, 0.0f); // Major: note 3 is 3/2
+    setPlain(p, "choir2_on", 0.0f);
+    setPlain(p, "choir2_root", 52.0f);
+    makeChordTone(p, 2, 1, 2);
+    CHECK(measureVoice(p, 2, 48000.0) == Catch::Approx(midiNoteToHz(52.0) * 3.0 / 2.0).epsilon(1e-3));
+}
+
+TEST_CASE("An explicit chord root stays put when the global root moves; a Follow chord moves",
+          "[plugin][audio][chordroot]")
+{
+    constexpr double sr = 48000.0;
+    for (const float globalRoot : {45.0f, 50.0f, 38.0f}) {
+        INFO("global root " << globalRoot);
+        EthernautaAudioProcessor p;
+        setPlain(p, "root", globalRoot);
+        setPlain(p, "choir2_root", 52.0f);
+        setAllChoir(p);
+        CHECK(measureVoice(p, 0, sr) == Catch::Approx(midiNoteToHz(globalRoot)).epsilon(1e-3)); // chord 1: Follow
+        EthernautaAudioProcessor q;
+        setPlain(q, "root", globalRoot);
+        setPlain(q, "choir2_root", 52.0f);
+        setAllChoir(q);
+        CHECK(measureVoice(q, 3, sr) == Catch::Approx(midiNoteToHz(52.0)).epsilon(1e-3)); // chord 2: absolute
+    }
+}
+
+TEST_CASE("A follower of a Choir voice uses the same global chord roots as an unlinked Choir voice",
+          "[plugin][audio][chordroot][link]")
+{
+    constexpr double sr = 48000.0;
+    // Voice 4 (index 3) is chord 2's first member. Linked to voice 1 it copies the Choir tuning, but the chord
+    // roots are global: it must sound exactly like voice 4 set to Choir itself, on chord 2's root (E3).
+    EthernautaAudioProcessor own;
+    setPlain(own, "root", 45.0f);
+    setPlain(own, "choir2_root", 52.0f);
+    setPlain(own, voiceId(3, "tuning"), 4.0f);
+    latch(own, 3);
+    prepare(own, sr, 512);
+    const auto expected = render(own, 24000, 512);
+    REQUIRE(rms(expected.left, 12000) > 0.01);
+
+    EthernautaAudioProcessor linked;
+    setPlain(linked, "root", 45.0f);
+    setPlain(linked, "choir2_root", 52.0f);
+    setPlain(linked, voiceId(0, "tuning"), 4.0f); // the source, unlatched
+    setPlain(linked, voiceId(3, "pitch"), 80.0f); // its own pitch is not used while linked
+    setPlain(linked, voiceId(3, "link"), 1.0f);   // V1
+    latch(linked, 3);
+    prepare(linked, sr, 512);
+    const auto out = render(linked, 24000, 512);
+    CHECK(bitEqual(out.left, expected.left));
+    CHECK(estimateFrequencyHz(out.left, sr, 4800) == Catch::Approx(midiNoteToHz(52.0)).epsilon(1e-3));
+}
+
+TEST_CASE("Output with chord roots set is identical for every block size", "[plugin][audio][chordroot][determinism]")
+{
+    for (const bool chordTone : {false, true}) {
+        std::vector<Rendered> results;
+        for (const int block : kBlocks) {
+            EthernautaAudioProcessor p;
+            setupChordRootVoices(p, chordTone, 45.0f);
+            setPlain(p, "choir1_root", 40.0f);
+            setPlain(p, "choir2_root", 57.0f);
+            for (int v = 0; v < ep::kNumVoices; ++v) latch(p, v);
+            prepare(p, 48000.0, block);
+            auto first = render(p, 10000, block);
+            setPlain(p, "choir2_root", 11.0f); // a change between renders lands on the same sample for every block size
+            const auto second = render(p, 10000, block);
+            first.left.insert(first.left.end(), second.left.begin(), second.left.end());
+            results.push_back(std::move(first));
+        }
+        REQUIRE(rms(results[0].left, 4800) > 0.01);
+        INFO((chordTone ? "Chord Tone" : "Choir"));
+        for (std::size_t i = 1; i < results.size(); ++i) REQUIRE(bitEqual(results[i].left, results[0].left));
+    }
+}

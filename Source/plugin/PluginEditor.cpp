@@ -40,6 +40,14 @@ EthernautaEditor::EthernautaEditor(EthernautaAudioProcessor& processor)
         addAndMakeVisible(choirOn_[c]);
         choirOnAttachments_[c] =
             std::make_unique<ButtonAttachment>(processor.getValueTreeState(), ethernauta::plugin::kChoirOnParamIds[c], choirOn_[c]);
+        chordRootLabels_[c].setText("Chord " + n + " root", juce::dontSendNotification);
+        chordRootLabels_[c].setFont(juce::FontOptions(14.0f));
+        addAndMakeVisible(chordRootLabels_[c]);
+        chordRoots_[c].setTextBoxStyle(juce::Slider::TextBoxRight, false, 100, 24);
+        chordRoots_[c].setTooltip("Chord " + n + " root: Follow uses the global root; used by 'In chord' and 'Chord Tone' voices");
+        addAndMakeVisible(chordRoots_[c]);
+        chordRootAttachments_[c] = std::make_unique<SliderAttachment>(
+            processor.getValueTreeState(), ethernauta::plugin::kChoirRootParamIds[c], chordRoots_[c]);
     }
 
     chordHint_.setText("Set a voice's Tuning to 'In chord' to join a chord. Chord 1 takes the first voices, then chord 2, in order.",
@@ -82,7 +90,7 @@ EthernautaEditor::EthernautaEditor(EthernautaAudioProcessor& processor)
     }
     refreshLinks();
     setSize(kPanelWidth * kNumPanels + 2 * kMargin,
-            kTopBarHeight + kChoirBarHeight + kHintHeight + kMasterBarHeight + kPanelHeight + 2 * kMargin);
+            kTopBarHeight + kChoirBarHeight + kChordRootBarHeight + kHintHeight + kMasterBarHeight + kPanelHeight + 2 * kMargin);
 }
 
 EthernautaEditor::~EthernautaEditor()
@@ -170,6 +178,13 @@ void EthernautaEditor::resized()
     // Drift fills the rest of the second row: 960 - 2 * 310 = 340 px left, enough for the label and slider.
     choirDriftLabel_.setBounds(choirBar.removeFromLeft(50));
     choirDrift_.setBounds(choirBar.removeFromLeft(280));
+    // Chord root row: per chord 90 px label + 360 px slider + 20 px gap (940 px in all).
+    auto rootBar = area.removeFromTop(kChordRootBarHeight);
+    for (std::size_t c = 0; c < chordRoots_.size(); ++c) {
+        chordRootLabels_[c].setBounds(rootBar.removeFromLeft(90));
+        chordRoots_[c].setBounds(rootBar.removeFromLeft(360));
+        rootBar.removeFromLeft(20);
+    }
     chordHint_.setBounds(area.removeFromTop(kHintHeight));
     // Third row: Latch All, then the master volume.
     auto masterBar = area.removeFromTop(kMasterBarHeight);

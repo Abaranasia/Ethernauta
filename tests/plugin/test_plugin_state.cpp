@@ -51,6 +51,8 @@ TEST_CASE("State round-trips every parameter of every voice", "[plugin][state]")
         setPlain(a, voiceId(v, "tonechord"), 1.0f); // Chord 2 on every voice (the default is Chord 1)
         setPlain(a, voiceId(v, "tonenote"), static_cast<float>(1 + v % 3));
     }
+    setPlain(a, "choir1_root", 52.0f); // chord 1 on E3 (the default, 11, is Follow)
+    setPlain(a, "choir2_root", 60.0f);
     setPlain(a, voiceId(5, "tuning"), 4.0f); // the appended Choir mode round-trips too
     setPlain(a, voiceId(4, "tuning"), 5.0f); // and so does Chord Tone
     // The test must not pass vacuously: the non-default values really are in place.
@@ -146,14 +148,14 @@ TEST_CASE("State saved by schema 1 (before the tuning engine) loads with tuning 
         CHECK(raw(p, voiceId(v, "pitch")) == Catch::Approx(40.0f + static_cast<float>(v)));
     }
     CHECK(static_cast<int>(p.getValueTreeState().state.getProperty("schemaVersion", -1)) == ep::kStateSchemaVersion);
-    CHECK(ep::kStateSchemaVersion == 9);
+    CHECK(ep::kStateSchemaVersion == 10);
 
     // Re-saving writes the new schema.
     juce::MemoryBlock again;
     p.getStateInformation(again);
     const auto saved = juce::AudioProcessor::getXmlFromBinary(again.getData(), static_cast<int>(again.getSize()));
     REQUIRE(saved != nullptr);
-    CHECK(saved->getIntAttribute("schemaVersion", -1) == 9);
+    CHECK(saved->getIntAttribute("schemaVersion", -1) == ep::kStateSchemaVersion);
 }
 
 TEST_CASE("State saved before the snap controls (schema 2) loads with snap defaults", "[plugin][state][migration]")
@@ -230,7 +232,7 @@ TEST_CASE("State saved before choir tuning (schema 3) loads with choir defaults"
         }
         CHECK(raw(*p, "snap_hysteresis") == Catch::Approx(12.0f));
         CHECK(raw(*p, "root") == Catch::Approx(50.0f));
-        CHECK(static_cast<int>(p->getValueTreeState().state.getProperty("schemaVersion", -1)) == 9);
+        CHECK(static_cast<int>(p->getValueTreeState().state.getProperty("schemaVersion", -1)) == ep::kStateSchemaVersion);
     }
 }
 
@@ -270,7 +272,7 @@ TEST_CASE("State saved before choir drift (schema 4) loads with drift off", "[pl
         }
         CHECK(raw(*p, "root") == Catch::Approx(50.0f));
         CHECK(raw(*p, "master_gain") == 0.0f);
-        CHECK(static_cast<int>(p->getValueTreeState().state.getProperty("schemaVersion", -1)) == 9);
+        CHECK(static_cast<int>(p->getValueTreeState().state.getProperty("schemaVersion", -1)) == ep::kStateSchemaVersion);
     }
 }
 
@@ -306,7 +308,7 @@ TEST_CASE("State saved before the master volume (schema 5) loads with master at 
         CHECK(p->allVoicesLatched());
         for (int v = 0; v < ep::kNumVoices; ++v)
             CHECK(raw(*p, voiceId(v, "gain")) == Catch::Approx(-9.0f - static_cast<float>(v)));
-        CHECK(static_cast<int>(p->getValueTreeState().state.getProperty("schemaVersion", -1)) == 9);
+        CHECK(static_cast<int>(p->getValueTreeState().state.getProperty("schemaVersion", -1)) == ep::kStateSchemaVersion);
     }
 }
 
@@ -341,7 +343,7 @@ TEST_CASE("State saved before voice linking (schema 6) loads with every link at 
         }
         CHECK(raw(*p, "master_gain") == Catch::Approx(-6.0f));
         CHECK(p->allVoicesLatched());
-        CHECK(static_cast<int>(p->getValueTreeState().state.getProperty("schemaVersion", -1)) == 9);
+        CHECK(static_cast<int>(p->getValueTreeState().state.getProperty("schemaVersion", -1)) == ep::kStateSchemaVersion);
     }
 }
 
@@ -382,7 +384,7 @@ TEST_CASE("State saved before the chord toggles (schema 7) loads with both chord
         CHECK(raw(*p, "choir2_on") == 1.0f);
         CHECK(raw(*p, voiceId(0, "link")) == 2.0f); // the schema-7 values are kept
         CHECK(raw(*p, "choir1_chord") == 8.0f);
-        CHECK(static_cast<int>(p->getValueTreeState().state.getProperty("schemaVersion", -1)) == 9);
+        CHECK(static_cast<int>(p->getValueTreeState().state.getProperty("schemaVersion", -1)) == ep::kStateSchemaVersion);
     }
 }
 
@@ -503,7 +505,7 @@ TEST_CASE("Appended chord choices keep every stored chord index and round-trip t
     dst.setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
     CHECK(raw(dst, "choir1_chord") == 9.0f);
     CHECK(raw(dst, "choir2_chord") == 6.0f);
-    CHECK(static_cast<int>(dst.getValueTreeState().state.getProperty("schemaVersion", -1)) == 9);
+    CHECK(static_cast<int>(dst.getValueTreeState().state.getProperty("schemaVersion", -1)) == ep::kStateSchemaVersion);
 }
 
 TEST_CASE("State saved before Chord Tone (schema 8) loads with every voice on Chord 1, Note 1",
@@ -543,8 +545,75 @@ TEST_CASE("State saved before Chord Tone (schema 8) loads with every voice on Ch
         }
         CHECK(raw(*p, "choir1_on") == 0.0f);
         CHECK(raw(*p, "choir2_chord") == 7.0f);
-        CHECK(static_cast<int>(p->getValueTreeState().state.getProperty("schemaVersion", -1)) == 9);
+        CHECK(static_cast<int>(p->getValueTreeState().state.getProperty("schemaVersion", -1)) == ep::kStateSchemaVersion);
     }
+}
+
+TEST_CASE("State saved before the chord roots (schema 9) loads with both chords on Follow",
+          "[plugin][state][migration][chordroot]")
+{
+    // Build the XML as schema 9 wrote it: version 9, no choir*_root entries at all.
+    juce::XmlElement xml("EthernautaState");
+    xml.setAttribute("schemaVersion", 9);
+    auto add = [&xml](const std::string& id, double value) {
+        auto* e = xml.createNewChildElement("PARAM");
+        e->setAttribute("id", juce::String(id));
+        e->setAttribute("value", value);
+    };
+    for (int v = 0; v < ep::kNumVoices; ++v) {
+        add(voiceId(v, "tuning"), 4.0); // Choir
+        add(voiceId(v, "gain"), -9.0 - v);
+    }
+    add("choir1_chord", 3.0);
+    add("choir2_on", 0.0);
+    add("root", 50.0);
+    juce::MemoryBlock blob;
+    juce::AudioProcessor::copyXmlToBinary(xml, blob);
+
+    EthernautaAudioProcessor fresh;
+    EthernautaAudioProcessor used;
+    setPlain(used, "choir1_root", 52.0f); // non-default values that an older preset must reset
+    setPlain(used, "choir2_root", 60.0f);
+    REQUIRE(raw(used, "choir1_root") == 52.0f);
+    for (auto* p : {&fresh, &used}) {
+        p->setStateInformation(blob.getData(), static_cast<int>(blob.getSize()));
+        CHECK(raw(*p, "choir1_root") == static_cast<float>(ethernauta::kChordRootFollow));
+        CHECK(raw(*p, "choir2_root") == static_cast<float>(ethernauta::kChordRootFollow));
+        // The rest of the schema-9 state is preserved.
+        for (int v = 0; v < ep::kNumVoices; ++v) {
+            INFO("voice " << v + 1);
+            CHECK(raw(*p, voiceId(v, "tuning")) == 4.0f);
+            CHECK(raw(*p, voiceId(v, "gain")) == Catch::Approx(-9.0f - static_cast<float>(v)));
+        }
+        CHECK(raw(*p, "choir1_chord") == 3.0f);
+        CHECK(raw(*p, "choir2_on") == 0.0f);
+        CHECK(raw(*p, "root") == 50.0f);
+        CHECK(static_cast<int>(p->getValueTreeState().state.getProperty("schemaVersion", -1)) == ep::kStateSchemaVersion);
+    }
+}
+
+TEST_CASE("Chord roots round-trip through the state and schema 10 state keeps them on load",
+          "[plugin][state][chordroot]")
+{
+    EthernautaAudioProcessor a;
+    setPlain(a, "choir1_root", 52.0f); // E3
+    // choir2_root stays on Follow: both an explicit root and the sentinel must survive.
+    const auto saved = saveState(a);
+    EthernautaAudioProcessor b;
+    setPlain(b, "choir2_root", 70.0f); // a stale value the load must overwrite
+    b.setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
+    CHECK(raw(b, "choir1_root") == 52.0f);
+    CHECK(raw(b, "choir2_root") == static_cast<float>(ethernauta::kChordRootFollow));
+
+    // And the other way round.
+    EthernautaAudioProcessor c;
+    setPlain(c, "choir2_root", 96.0f);
+    const auto saved2 = saveState(c);
+    EthernautaAudioProcessor d;
+    setPlain(d, "choir1_root", 40.0f);
+    d.setStateInformation(saved2.getData(), static_cast<int>(saved2.getSize()));
+    CHECK(raw(d, "choir1_root") == static_cast<float>(ethernauta::kChordRootFollow));
+    CHECK(raw(d, "choir2_root") == 96.0f);
 }
 
 TEST_CASE("Chord Tone choices round-trip through the state, and schema 9 state keeps them on load",

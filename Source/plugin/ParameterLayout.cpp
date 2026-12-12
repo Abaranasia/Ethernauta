@@ -187,6 +187,27 @@ void addToneParameters(juce::AudioProcessorValueTreeState::ParameterLayout& layo
     }
 }
 
+void addChordRootParameters(juce::AudioProcessorValueTreeState::ParameterLayout& layout)
+{
+    // An int parameter, so hosts see it as discrete. 11 is the Follow sentinel (shown as "Follow"); the rest read
+    // like the global root. Parsing accepts "Follow" in any case; any other text is a number, which the parameter
+    // clamps to its range.
+    // (The lambdas read the constexpr sentinel directly: capturing it would be an unused capture under clang.)
+    for (int choir = 0; choir < kNumChoirs; ++choir)
+        layout.add(std::make_unique<juce::AudioParameterInt>(
+            juce::ParameterID{kChoirRootParamIds[choir], kChordRootParameterVersion},
+            "Chord " + juce::String(choir + 1) + " Root", ethernauta::kChordRootFollow, ethernauta::kMaxChordRootNote,
+            ethernauta::kChordRootFollow,
+            juce::AudioParameterIntAttributes()
+                .withStringFromValueFunction([](int v, int) {
+                    return v == ethernauta::kChordRootFollow ? juce::String("Follow")
+                                                              : noteText(static_cast<float>(v));
+                })
+                .withValueFromStringFunction([](const juce::String& text) {
+                    return text.trim().equalsIgnoreCase("Follow") ? ethernauta::kChordRootFollow : text.getIntValue();
+                })));
+}
+
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
 {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
@@ -203,6 +224,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     addLinkParameters(layout);
     addChoirOnParameters(layout);
     addToneParameters(layout);
+    addChordRootParameters(layout);
     return layout;
 }
 

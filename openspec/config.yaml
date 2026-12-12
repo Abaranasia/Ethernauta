@@ -1,0 +1,29 @@
+schema: spec-driven
+
+# Reused from the chore/openspec branch conventions, extended by sdd-init with testing capabilities.
+context: |
+  Ethernauta is a JUCE drone synthesizer (VST3 + Standalone, Windows x64).
+  Source/core (ethernauta_core) must stay JUCE-free C++17 and real-time safe: no allocation,
+  locks or exceptions in process paths. Only Source/plugin may use JUCE.
+  Parameter IDs (v<N>_wave, v<N>_latch, ..., root) and the plugin identity (company, manufacturer
+  and plugin codes, bundle ID) are frozen once shipped and must never change.
+  Every change to the core is written test-first (strict TDD).
+  Linux CI builds with clang -Werror, which MSVC does not catch: new code must compile warning-free.
+  Write all artifacts in English. The project is licensed AGPL-3.0-or-later.
+
+strict_tdd: true
+
+testing:
+  strict_tdd: true
+  runner: Catch2 v3 via CTest
+  layers:
+    core_unit: "tests/ (JUCE-free, default build)"
+    plugin: "tests/plugin (opt-in, -DETHERNAUTA_BUILD_PLUGIN=ON, target ethernauta_plugin_tests)"
+    cpu_budget: "[cpu] test, Release builds only (skipped in Debug)"
+    host_validation: "pluginval strictness 10 (CI informational job)"
+  commands:
+    core: "cmake -S . -B build && cmake --build build --config Debug && ctest --test-dir build -C Debug --output-on-failure"
+    plugin: "cmake -S . -B build-plugin -DETHERNAUTA_BUILD_PLUGIN=ON && cmake --build build-plugin --config Debug --target ethernauta_plugin_tests && ctest --test-dir build-plugin -C Debug --output-on-failure"
+  coverage: none
+  linter: none (CI: clang -Werror on Linux, ASan + UBSan)
+  formatter: none
