@@ -38,6 +38,8 @@ EthernautaAudioProcessor::EthernautaAudioProcessor()
         choirChord_[static_cast<std::size_t>(c)] = apvts_.getRawParameterValue(ethernauta::plugin::kChoirChordParamIds[c]);
     for (int c = 0; c < ethernauta::plugin::kNumChoirs; ++c)
         choirOn_[static_cast<std::size_t>(c)] = apvts_.getRawParameterValue(ethernauta::plugin::kChoirOnParamIds[c]);
+    for (int c = 0; c < ethernauta::plugin::kNumChoirs; ++c)
+        choirRoot_[static_cast<std::size_t>(c)] = apvts_.getRawParameterValue(ethernauta::plugin::kChoirRootParamIds[c]);
     choirDrift_ = apvts_.getRawParameterValue(ethernauta::plugin::kChoirDriftParamId);
     masterGain_ = apvts_.getRawParameterValue(ethernauta::plugin::kMasterGainParamId);
     // Each voice drifts on its own LFO (rates and phases follow the voice index).
@@ -106,6 +108,10 @@ void EthernautaAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     // An off chord takes no voices: the chords that remain fill the voices in order (see resolveChoirSlot).
     std::array<bool, ethernauta::plugin::kNumChoirs> chordOn{};
     for (std::size_t c = 0; c < chordOn.size(); ++c) chordOn[c] = choirOn_[c]->load(std::memory_order_relaxed) >= 0.5f;
+    // Per-chord roots, read once per block like the chords (11 = Follow the global root; the core sanitises).
+    std::array<double, ethernauta::plugin::kNumChoirs> chordRoots{};
+    for (std::size_t c = 0; c < chordRoots.size(); ++c)
+        chordRoots[c] = static_cast<double>(choirRoot_[c]->load(std::memory_order_relaxed));
     float* left = buffer.getWritePointer(0);
     for (std::size_t i = 0; i < voices_.size(); ++i) {
         const auto s = ethernauta::resolveLinkedSettings(static_cast<int>(i), linkChoices.data(), stored.data(), kVoices);
@@ -124,6 +130,9 @@ void EthernautaAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         vt.choirChords[1] = chords[1];
         vt.choirOn[0] = chordOn[0];
         vt.choirOn[1] = chordOn[1];
+        // Chord roots are global too: assigned here, after link resolution, so a follower never copies them.
+        vt.chordRootNote[0] = chordRoots[0];
+        vt.chordRootNote[1] = chordRoots[1];
         const double freeHz = ethernauta::pitchToHz(s.pitch, 0.0f);
 
         auto& voice = voices_[i];
@@ -187,6 +196,8 @@ void EthernautaAudioProcessor::setStateInformation(const void* data, int sizeInB
     if (savedVersion < 8) resetChoirOnParametersToDefaults();
     // Schema 9 added Chord Tone: an older preset has no chord/note choices, so every voice stays on Chord 1, Note 1.
     if (savedVersion < 9) resetToneParametersToDefaults();
+    // Schema 10 added the per-chord roots: an older preset has none, so both chords Follow the global root, as it sounded.
+    if (savedVersion < 10) resetChordRootParametersToDefaults();
     apvts_.state.setProperty(kSchemaVersionKey, ethernauta::plugin::kStateSchemaVersion, nullptr);
 }
 
@@ -252,6 +263,13 @@ void EthernautaAudioProcessor::resetToneParametersToDefaults()
     for (int i = 0; i < ethernauta::plugin::kNumVoices; ++i)
         for (const auto which : {VoiceParam::ToneChord, VoiceParam::ToneNote})
             if (auto* p = apvts_.getParameter(parameterId(i, which))) p->setValueNotifyingHost(p->getDefaultValue());
+}
+
+void EthernautaAudioProcessor::resetChordRootParametersToDefaults()
+{
+    // replaceState() leaves a parameter absent from the loaded state untouched, so reset explicitly.
+    for (const char* id : ethernauta::plugin::kChoirRootParamIds)
+        if (auto* p = apvts_.getParameter(id)) p->setValueNotifyingHost(p->getDefaultValue());
 }
 
 bool EthernautaAudioProcessor::allVoicesLatched() const noexcept

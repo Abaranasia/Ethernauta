@@ -1,5 +1,7 @@
 #include <ethernauta/TuningEngine.h>
 
+#include <cstddef>
+
 namespace ethernauta {
 namespace {
 
@@ -151,15 +153,19 @@ double TuningEngine::targetHz(int voice, const VoiceTuning& tuning, double freeH
             if (!slot.inChoir()) break; // in no chord: plays its own pitch like Free (no octave, no drift)
             // A chord member from the shared root; the voice's own pitch is ignored. No snap memory.
             mem.mode = TuningMode::Choir;
-            return rootHz_ * choirRatio(tuning.choirChords[slot.choir], slot.member)
+            // Each chord may sit on its own absolute root; Follow gives rootHz_ unchanged.
+            const auto chord = static_cast<std::size_t>(slot.choir);
+            return resolveChordRootHz(tuning.chordRootNote[chord], rootHz_)
+                   * choirRatio(tuning.choirChords[chord], slot.member)
                    * std::exp2(static_cast<double>(octave));
         }
         case TuningMode::ChordTone: {
             // A free voice on one note of a chord: it follows the chosen choir's chord type live and keeps
             // following it when that choir is switched off. No slot, no snap memory, own pitch ignored.
             mem.mode = TuningMode::ChordTone;
-            const int choir = tuning.toneChoir == 1 ? 1 : 0;
-            return rootHz_ * chordToneRatio(tuning.choirChords[choir], tuning.toneNote)
+            const std::size_t choir = tuning.toneChoir == 1 ? 1u : 0u;
+            return resolveChordRootHz(tuning.chordRootNote[choir], rootHz_)
+                   * chordToneRatio(tuning.choirChords[choir], tuning.toneNote)
                    * std::exp2(static_cast<double>(octave));
         }
         case TuningMode::Free:

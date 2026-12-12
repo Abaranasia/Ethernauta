@@ -85,6 +85,12 @@ inline std::vector<std::string> expectedToneIds(int numVoices)
     return ids;
 }
 
+// Parameters added with the per-chord roots (state schema 10): one root per chord, appended after Chord Tone.
+inline std::vector<std::string> expectedChordRootIds()
+{
+    return {"choir1_root", "choir2_root"};
+}
+
 inline std::vector<std::string> allExpectedIds(int numVoices)
 {
     auto ids = expectedIds(numVoices);
@@ -104,6 +110,8 @@ inline std::vector<std::string> allExpectedIds(int numVoices)
     ids.insert(ids.end(), choirOn.begin(), choirOn.end());
     const auto tone = expectedToneIds(numVoices);
     ids.insert(ids.end(), tone.begin(), tone.end());
+    const auto chordRoot = expectedChordRootIds();
+    ids.insert(ids.end(), chordRoot.begin(), chordRoot.end());
     return ids;
 }
 

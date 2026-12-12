@@ -5,7 +5,7 @@ a latch switch (the voice keeps sounding until toggled off), a gain fader and a 
 
 Status: step 5, slice 1. Six independent voices (`Voice 1`..`Voice 6`), click-free waveform switching, an
 output headroom stage, a shared-root tuning engine (free, 12-TET, just, degree, choir, chord tone) with glide, snap
-controls, choir tuning (3- and 4-note chords from the shared root, each with an on/off toggle), slow per-member choir drift, a master volume, a Latch All button, voice linking, per-voice chord role badges and plugin-layer tests.
+controls, choir tuning (3- and 4-note chords from the shared root, each with an on/off toggle), slow per-member choir drift, a master volume, a Latch All button, voice linking, per-voice chord role badges, per-chord roots and plugin-layer tests.
 No general modulation or roughness model yet.
 
 License: AGPL-3.0-or-later, see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
@@ -29,7 +29,7 @@ Design notes:
 - Gain is in dB; at or below -60 dB the voice is exactly muted. Pitch is a fractional MIDI note plus cents (default A2 = 110 Hz).
 - Block-size independent: any block split renders bit-identical audio.
 - Six voices: `kNumVoices` in `Source/plugin/ParameterLayout.h` is the single count used by the layout, processor and editor.
-- Parameter IDs are stable strings per voice: `v1_wave`, `v1_latch`, `v1_gain`, `v1_pitch`, `v1_tuning`, `v1_degree`, `v1_octave` ... `v6_*`, plus `v1_snap` ... `v6_snap` and the globals `root`, `snap_hysteresis`, `choir1_chord`, `choir2_chord`, `choir_drift`, `master_gain`, `v1_link` ... `v6_link`, and `choir1_on`, `choir2_on`, and `v1_tonechord`, `v1_tonenote` ... `v6_tonechord`, `v6_tonenote` (74 parameters). Parameter order is append-only because hosts may automate by index: `v1..v6` wave/latch/gain/pitch first (the original layout), then `v1..v6` tuning/degree/octave, then `root`, then `v1..v6` snap and `snap_hysteresis`, then `choir1_chord`, `choir2_chord`, then `choir_drift`, then `master_gain`, then `v1..v6` link, then `choir1_on`, `choir2_on` (indices 60-61), then `tonechord`, `tonenote` voice by voice (indices 62-73); new parameters are appended, never inserted. Defaults: sine, unlatched, -12 dB; pitches form an open A-major stack (A2 E3 A3 C#4 E4 A4); tuning Free.
+- Parameter IDs are stable strings per voice: `v1_wave`, `v1_latch`, `v1_gain`, `v1_pitch`, `v1_tuning`, `v1_degree`, `v1_octave` ... `v6_*`, plus `v1_snap` ... `v6_snap` and the globals `root`, `snap_hysteresis`, `choir1_chord`, `choir2_chord`, `choir_drift`, `master_gain`, `v1_link` ... `v6_link`, and `choir1_on`, `choir2_on`, and `v1_tonechord`, `v1_tonenote` ... `v6_tonechord`, `v6_tonenote`, and `choir1_root`, `choir2_root` (76 parameters). Parameter order is append-only because hosts may automate by index: `v1..v6` wave/latch/gain/pitch first (the original layout), then `v1..v6` tuning/degree/octave, then `root`, then `v1..v6` snap and `snap_hysteresis`, then `choir1_chord`, `choir2_chord`, then `choir_drift`, then `master_gain`, then `v1..v6` link, then `choir1_on`, `choir2_on` (indices 60-61), then `tonechord`, `tonenote` voice by voice (indices 62-73), then `choir1_root`, `choir2_root` (indices 74-75; state schema 10); new parameters are appended, never inserted. Defaults: sine, unlatched, -12 dB; pitches form an open A-major stack (A2 E3 A3 C#4 E4 A4); tuning Free.
 - Headroom: the summed voices pass through a fixed -6 dB trim and `tanh`, so six latched full-gain voices stay within [-1, 1]; silence stays exactly 0.
 - A waveform change while sounding crossfades over 5 ms (no click); while idle it switches instantly. A gain change while idle (or at latch) never ramps.
 
@@ -90,6 +90,10 @@ A free voice can tune itself to one note of a chord instead of sitting in a chor
 - Entering or leaving Chord Tone clears the voice's snap memory, exactly like Choir, so a later Just selection starts fresh.
 - Voice linking: `tonechord` and `tonenote` are linked fields. A follower copies them together with the source's tuning, so a follower of a Chord Tone voice plays the same note; its selectors are locked and show the source's values.
 - State schema 9 added these parameters; older state loads with every voice on Chord 1, Note 1.
+
+### Chord roots
+
+Each chord can have its own root: `choir1_root` and `choir2_root` (whole notes 11..96, default 11). The value 11 is shown as `Follow` and means "use the global `root`"; 12..96 are absolute notes (middle C = C4, so 52 is E3) that do not move when the global root changes. Only voices tuned to `In chord` or `Chord Tone` use it; Free, 12-TET, Just and Degree (and their snap keys) stay relative to the global root. A Chord Tone voice pointing at a chord that is switched off still uses that chord's root. Chord roots are global: a linked voice does not copy them. A change glides over the usual 80 ms like any target change. State schema 10 added these parameters; older state loads with both chords on Follow, which sounds exactly as before. Editor: a "Chord 1 root" and a "Chord 2 root" slider in a row under the chord row.
 
 ### Chord role badges
 
@@ -210,7 +214,7 @@ later step (the marked spot is in `scripts/build-installer.ps1`). The source-cod
 1. One voice (done).
 2. Six independent voices (done).
 3. Autotune / harmonic tuning (slice 1 done: shared root, modes, glide).
-4. Choirs (slice 1 done: triads from the shared root; slice 2 done: more chord types, 3- or 4-note chords filling voices in order; slice 3 done: slow per-member drift; timbre/formants and linking later). Chord Tone slice 2 of 3 done: a free voice follows one note of a chord. Chord feedback slice 3 of 3 done: per-voice chord role badges (chords and free voices).
+4. Choirs (slice 1 done: triads from the shared root; slice 2 done: more chord types, 3- or 4-note chords filling voices in order; slice 3 done: slow per-member drift; timbre/formants and linking later). Chord Tone slice 2 of 3 done: a free voice follows one note of a chord. Chord feedback slice 3 of 3 done: per-voice chord role badges (chords and free voices). Per-chord root done: each chord can follow the global root or use its own note.
 5. Linking voices to replicate one voice's setup (slice 1 done: one-way links of the per-voice sound and tuning settings; offsets and chains deliberately out of scope).
 6. Release hardening: pluginval level 10 in CI, CPU budget test, license decision (done: AGPL-3.0-or-later), Windows installer (done: Inno Setup, VST3 + Standalone, unsigned). Still open: code signing, macOS/AU.
 

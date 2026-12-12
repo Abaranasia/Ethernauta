@@ -77,6 +77,8 @@ private:
     void resetChoirOnParametersToDefaults();
     // And for the Chord Tone choices, unknown to presets saved before schema 9 (every voice on Chord 1, Note 1).
     void resetToneParametersToDefaults();
+    // And for the per-chord roots, unknown to presets saved before schema 10 (both chords Follow the global root).
+    void resetChordRootParametersToDefaults();
 
     juce::AudioProcessorValueTreeState apvts_;
     std::array<VoiceParamPointers, ethernauta::plugin::kNumVoices> params_{};
@@ -85,6 +87,7 @@ private:
     std::atomic<float>* snapHysteresis_ = nullptr;
     std::array<std::atomic<float>*, ethernauta::plugin::kNumChoirs> choirChord_{};
     std::array<std::atomic<float>*, ethernauta::plugin::kNumChoirs> choirOn_{};
+    std::array<std::atomic<float>*, ethernauta::plugin::kNumChoirs> choirRoot_{};
     std::atomic<float>* choirDrift_ = nullptr;
     std::atomic<float>* masterGain_ = nullptr;
     ethernauta::TuningEngine tuner_;

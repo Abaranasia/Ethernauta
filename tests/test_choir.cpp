@@ -662,3 +662,61 @@ TEST_CASE("Chord Tone does not disturb the other modes and is not affected by ch
     (void)e.targetHz(0, toneT, 432.1);
     CHECK(e.targetHz(0, freeT, 432.1) == 432.1);
 }
+
+// ---- Per-chord root: the pure helper ----
+
+TEST_CASE("Chord root helper: the sentinel and boundary constants", "[choir][chordroot]")
+{
+    STATIC_REQUIRE(et::kChordRootFollow == 11);
+    STATIC_REQUIRE(et::kMinChordRootNote == 12);
+    STATIC_REQUIRE(et::kMaxChordRootNote == 96);
+}
+
+TEST_CASE("Chord root helper: Follow, below-range and non-finite values return the global root unchanged",
+          "[choir][chordroot]")
+{
+    const double global = 123.456789;
+    const double inf = std::numeric_limits<double>::infinity();
+    for (const double v : {11.0, 11.49, 0.0, -5.0, -inf, std::numeric_limits<double>::quiet_NaN()}) {
+        INFO("value " << v);
+        CHECK(et::resolveChordRootHz(v, global) == global); // bit-identical, not approximate
+    }
+}
+
+TEST_CASE("Chord root helper: an explicit note is absolute and equals pitchToHz(note, 0)", "[choir][chordroot]")
+{
+    const double global = 110.0;
+    for (const int n : {12, 52, 96}) {
+        INFO("note " << n);
+        CHECK(et::resolveChordRootHz(static_cast<double>(n), global) == et::pitchToHz(static_cast<float>(n), 0.0f));
+    }
+    // The same number the engine computes when the global root is that note.
+    et::TuningEngine e;
+    e.setRoot(52.0);
+    CHECK(et::resolveChordRootHz(52.0, 1.0) == e.rootHz());
+}
+
+TEST_CASE("Chord root helper: boundaries round to a whole note and clamp to the top", "[choir][chordroot]")
+{
+    const double global = 110.0;
+    CHECK(et::resolveChordRootHz(11.5, global) == et::pitchToHz(12.0f, 0.0f)); // first value that is not Follow
+    CHECK(et::resolveChordRootHz(52.4, global) == et::pitchToHz(52.0f, 0.0f));
+    CHECK(et::resolveChordRootHz(52.5, global) == et::pitchToHz(53.0f, 0.0f));
+    CHECK(et::resolveChordRootHz(96.4, global) == et::pitchToHz(96.0f, 0.0f));
+    CHECK(et::resolveChordRootHz(200.0, global) == et::pitchToHz(96.0f, 0.0f));
+    CHECK(et::resolveChordRootHz(std::numeric_limits<double>::infinity(), global) == et::pitchToHz(96.0f, 0.0f));
+}
+
+TEST_CASE("Chord root helper: always finite and positive, and usable off the audio thread", "[choir][chordroot]")
+{
+    // Pure and noexcept: callable from any thread (e.g. a message-thread readout), no engine needed.
+    STATIC_REQUIRE(noexcept(et::resolveChordRootHz(52.0, 110.0)));
+    for (const double v : {-1e300, -1.0, 0.0, 11.0, 11.5, 12.0, 60.3, 96.0, 97.0, 1e300,
+                           std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity(),
+                           std::numeric_limits<double>::quiet_NaN()}) {
+        const double hz = et::resolveChordRootHz(v, 110.0);
+        INFO("value " << v);
+        CHECK(std::isfinite(hz));
+        CHECK(hz > 0.0);
+    }
+}

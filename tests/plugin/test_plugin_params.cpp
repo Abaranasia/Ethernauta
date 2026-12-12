@@ -58,6 +58,9 @@ TEST_CASE("Parameter order is append-only so index-based host automation survive
         expected.push_back(voiceId(v, "tonechord"));
         expected.push_back(voiceId(v, "tonenote"));
     }
+    // Then the per-chord roots (appended after Chord Tone, indices 74 and 75 zero-based).
+    expected.push_back("choir1_root");
+    expected.push_back("choir2_root");
     REQUIRE(expected.size() == static_cast<std::size_t>(ep::kTotalParams));
 
     for (int i = 0; i < params.size(); ++i) {
@@ -185,8 +188,8 @@ TEST_CASE("Existing parameters keep their IDs at their original indices", "[plug
 TEST_CASE("Snap parameters expose the documented ranges and defaults", "[plugin][params][snap]")
 {
     EthernautaAudioProcessor proc;
-    CHECK(ep::kTotalParams == 74); // 50 before the choir chords, 52 before the choir drift, 53 before the master, 54 before the links, 62 before Chord Tone
-    CHECK(proc.getParameters().size() == 74);
+    CHECK(ep::kTotalParams == 76); // 50 before the choir chords, 52 before the choir drift, 53 before the master, 54 before the links, 62 before Chord Tone, 74 before the chord roots
+    CHECK(proc.getParameters().size() == 76);
 
     for (int v = 0; v < ep::kNumVoices; ++v) {
         INFO("voice " << v + 1);
@@ -254,7 +257,7 @@ TEST_CASE("Master gain parameter exposes the documented range and default", "[pl
     CHECK(master.getText(master.convertTo0to1(-6.0f), 32) == "-6.0");
     CHECK(master.getText(master.convertTo0to1(-60.0f), 32) == "-inf"); // muted, like the voice gain
     // Its index is the one after the choir drift (the voice links follow it).
-    CHECK(proc.getParameters().size() == 74);
+    CHECK(proc.getParameters().size() == 76);
     const auto* last = dynamic_cast<juce::HostedAudioProcessorParameter*>(proc.getParameters()[53]);
     REQUIRE(last != nullptr);
     CHECK(last->getParameterID().toStdString() == "master_gain");
@@ -283,7 +286,7 @@ TEST_CASE("Voice link parameters expose the documented choices and defaults", "[
 TEST_CASE("Chord Tone parameters expose the documented choices, defaults and indices", "[plugin][params][tone]")
 {
     EthernautaAudioProcessor proc;
-    CHECK(ep::kTotalParams == 74);
+    CHECK(ep::kTotalParams == 76);
     for (int v = 0; v < ep::kNumVoices; ++v) {
         INFO("voice " << v + 1);
         const auto chordId = voiceId(v, "tonechord");
@@ -308,6 +311,45 @@ TEST_CASE("Chord Tone parameters expose the documented choices, defaults and ind
         CHECK(hostedChord->getParameterID().toStdString() == chordId);
         CHECK(hostedNote->getParameterID().toStdString() == noteId);
     }
+}
+
+TEST_CASE("Chord root parameters expose the documented range, default, Follow text and indices",
+          "[plugin][params][chordroot]")
+{
+    EthernautaAudioProcessor proc;
+    CHECK(std::string(ep::kChoir1RootParamId) == "choir1_root");
+    CHECK(std::string(ep::kChoir2RootParamId) == "choir2_root");
+    CHECK(ep::kChordRootParameterVersion == 10);
+    CHECK(ep::kNumGlobalParams == 10);
+    CHECK(ep::kTotalParams == 76);
+    int index = 74;
+    for (const char* id : {"choir1_root", "choir2_root"}) {
+        INFO(id);
+        const auto& root = param(proc, id);
+        CHECK(root.getNormalisableRange().start == 11.0f);
+        CHECK(root.getNormalisableRange().end == 96.0f);
+        CHECK(root.getNumSteps() == 86); // discrete for hosts: 11..96 is 86 whole values
+        CHECK(root.convertFrom0to1(root.getDefaultValue()) == 11.0f); // Follow
+        CHECK(raw(proc, id) == 11.0f);
+        // 11 is the Follow sentinel; every other value reads like the global root.
+        CHECK(root.getText(root.convertTo0to1(11.0f), 32) == "Follow");
+        CHECK(root.getText(root.convertTo0to1(12.0f), 32) == "12.00 (C0)");
+        CHECK(root.getText(root.convertTo0to1(52.0f), 32) == "52.00 (E3)");
+        CHECK(root.getText(root.convertTo0to1(96.0f), 32) == "96.00 (C7)");
+        // Parsing: "Follow" in any case is 11, otherwise a number.
+        CHECK(root.convertFrom0to1(root.getValueForText("Follow")) == 11.0f);
+        CHECK(root.convertFrom0to1(root.getValueForText("follow")) == 11.0f);
+        CHECK(root.convertFrom0to1(root.getValueForText("FOLLOW")) == 11.0f);
+        CHECK(root.convertFrom0to1(root.getValueForText("52")) == 52.0f);
+        CHECK(root.convertFrom0to1(root.getValueForText("52.00 (E3)")) == 52.0f);
+        CHECK(root.convertFrom0to1(root.getValueForText("500")) == 96.0f); // clamped by the parameter
+        // Appended after Chord Tone (74 and 75): no earlier index moved.
+        const auto* hosted = dynamic_cast<juce::HostedAudioProcessorParameter*>(proc.getParameters()[index++]);
+        REQUIRE(hosted != nullptr);
+        CHECK(hosted->getParameterID().toStdString() == id);
+    }
+    // Parameter version hints only ever grow: the chord roots came after Chord Tone.
+    CHECK(ep::kChordRootParameterVersion > ep::kToneParameterVersion);
 }
 
 TEST_CASE("Latch All logic sets and reads all six latch parameters", "[plugin][params][latchall]")
@@ -529,6 +571,36 @@ TEST_CASE("The editor has one On toggle per chord, attached to the chord on/off 
     // And the button drives the parameter.
     toggles[0]->setToggleState(true, juce::sendNotificationSync);
     CHECK(raw(proc, "choir1_on") == 1.0f);
+}
+
+TEST_CASE("The editor has one chord root slider per chord, bound to choir{1,2}_root and showing Follow",
+          "[plugin][editor][choir][root]")
+{
+    EthernautaAudioProcessor proc;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    REQUIRE(editor != nullptr);
+    std::vector<juce::Slider*> sliders;
+    for (auto* child : editor->getChildren()) {
+        auto* s = dynamic_cast<juce::Slider*>(child);
+        if (s != nullptr && s->getMinimum() == 11.0 && s->getMaximum() == 96.0) sliders.push_back(s);
+    }
+    REQUIRE(static_cast<int>(sliders.size()) == ep::kNumChoirs);
+    for (auto* s : sliders) {
+        CHECK(s->isVisible());
+        CHECK(editor->getLocalBounds().contains(s->getBounds())); // the editor height includes the new row
+        for (auto* other : editor->getChildren()) {
+            if (other == s) continue;
+            INFO("overlaps a sibling");
+            CHECK_FALSE(s->getBounds().intersects(other->getBounds()));
+        }
+        CHECK(s->getTextFromValue(11.0) == "Follow");
+    }
+    // Left to right they are chord 1 then chord 2: the parameter drives the slider.
+    std::sort(sliders.begin(), sliders.end(), [](auto* a, auto* b) { return a->getX() < b->getX(); });
+    CHECK(sliders[0]->getValue() == 11.0);
+    setPlain(proc, "choir2_root", 52.0f);
+    CHECK(sliders[1]->getValue() == 52.0);
+    CHECK(sliders[0]->getValue() == 11.0);
 }
 
 TEST_CASE("The Latch All button follows the latch parameters and drives them", "[plugin][editor][latchall]")

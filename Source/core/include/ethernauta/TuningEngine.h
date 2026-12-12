@@ -32,6 +32,11 @@ struct VoiceTuning {
     // counts as choir 1) and which note of it (0 = root). A note past the chord's size resolves to the root.
     int toneChoir = 0;
     int toneNote = 0;
+    // Choir and ChordTone only: the root of each chord (global, same for every voice), a MIDI note. The
+    // default, kChordRootFollow, means the chord uses the engine's global root, exactly as before. Any other
+    // value is an absolute root that does not move with setRoot(); see resolveChordRootHz() in Choir.h for
+    // the sanitising. Free, EqualTempered, Just and Degree ignore it.
+    double chordRootNote[2] = {static_cast<double>(kChordRootFollow), static_cast<double>(kChordRootFollow)};
 };
 
 // Computes each voice's target frequency from ONE shared root, never neighbour to neighbour, so

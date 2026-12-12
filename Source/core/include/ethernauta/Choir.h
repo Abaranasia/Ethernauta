@@ -1,6 +1,8 @@
 #pragma once
 #include <ethernauta/Tuning.h>
 
+#include <cmath>
+
 namespace ethernauta {
 
 // A choir is a musical chord: a group of voices tuned together from the ONE shared root (never
@@ -104,6 +106,26 @@ inline constexpr double choirRatio(ChoirChord chord, int member) noexcept
 // (TuningMode::ChordTone). Same sanitising contract as choirRatio(): an out-of-range chord counts as Major and
 // a note past the chord's size (or negative) resolves to the root (1/1). Pure, allocation-free, noexcept.
 inline constexpr double chordToneRatio(ChoirChord chord, int note) noexcept { return choirRatio(chord, note); }
+
+// Per-chord root. A chord's root parameter holds a MIDI note; kChordRootFollow (one below the lowest note,
+// kMinChordRootNote) is the "Follow the global root" sentinel and must never reach pitchToHz().
+inline constexpr int kChordRootFollow = 11;
+inline constexpr int kMinChordRootNote = 12;
+inline constexpr int kMaxChordRootNote = 96;
+
+// Effective root of one chord. Follow (anything below 11.5, including NaN and -inf) returns globalRootHz
+// unchanged, bit for bit. Above kMaxChordRootNote counts as kMaxChordRootNote; otherwise the value is rounded
+// to a whole note and converted like the global root (pitchToHz(note, 0)). Pure, allocation-free, noexcept,
+// callable from any thread.
+inline double resolveChordRootHz(double chordRootNote, double globalRootHz) noexcept
+{
+    // `!(x >= lo)` is also true for NaN, so a NaN chord root counts as Follow.
+    if (!(chordRootNote >= static_cast<double>(kMinChordRootNote) - 0.5)) return globalRootHz;
+    const double n = chordRootNote > static_cast<double>(kMaxChordRootNote)
+                         ? static_cast<double>(kMaxChordRootNote)
+                         : std::floor(chordRootNote + 0.5);
+    return pitchToHz(static_cast<float>(n), 0.0f);
+}
 
 // The same interval in cents (1200 * log2(ratio)); same sanitising as choirRatio().
 inline double choirCents(ChoirChord chord, int member) noexcept { return ratioToCents(choirRatio(chord, member)); }
