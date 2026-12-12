@@ -13,8 +13,10 @@ inline long long floorDiv(long long a, long long b) noexcept
 constexpr double kDuplicateEpsilon = 1.0e-9;
 
 // Finite but absurd cents would overflow the double -> long long conversions (undefined behaviour).
+// +/-inf clamp to the bound; NaN has no position and is treated as 0 cents (the root).
 inline double clampSnapCents(double cents) noexcept
 {
+    if (std::isnan(cents)) return 0.0;
     return cents < -kMaxSnapCents ? -kMaxSnapCents : (cents > kMaxSnapCents ? kMaxSnapCents : cents);
 }
 
@@ -102,7 +104,7 @@ double snapCents(const SnapCandidates& candidates, SnapState& state, double cent
     if (candidates.size() == 0 || !std::isfinite(cents)) return cents;
     cents = clampSnapCents(cents);
     const long long key = selectSnapKey(candidates, state, cents, hysteresisCents);
-    const double s = strength > 0.0 ? (strength < 1.0 ? strength : 1.0) : 0.0;
+    const double s = clampSnapStrength(strength);
     if (s <= 0.0) return cents;
     const double target = candidates.keyCents(key);
     return s >= 1.0 ? target : cents + s * (target - cents);

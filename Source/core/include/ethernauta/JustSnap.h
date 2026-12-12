@@ -41,6 +41,12 @@ private:
     int size_ = 0;
 };
 
+// Snap strength clamped to [0, 1]; NaN counts as 0. The single clamp path for every snapping caller.
+inline double clampSnapStrength(double strength) noexcept
+{
+    return strength > 0.0 ? (strength < 1.0 ? strength : 1.0) : 0.0;
+}
+
 // Per-voice memory of the grid point currently held.
 struct SnapState {
     bool valid = false;
@@ -50,7 +56,8 @@ struct SnapState {
 
 // Picks the grid point for `cents`. The remembered point is kept unless the nearest one is closer by
 // MORE than `hysteresisCents` (negative or NaN counts as 0), so jitter around a midpoint cannot flap.
-// Updates `state`. Requires candidates.size() > 0.
+// Updates `state`. `cents` is sanitised like snapCents' input: +/-inf clamp to +/-kMaxSnapCents and NaN
+// counts as 0 cents (nearestKey does the same). Requires candidates.size() > 0.
 long long selectSnapKey(const SnapCandidates& candidates, SnapState& state, double cents,
                         double hysteresisCents) noexcept;
 
