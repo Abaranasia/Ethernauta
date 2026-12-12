@@ -39,6 +39,14 @@ struct VoiceTuning {
     double chordRootNote[2] = {static_cast<double>(kChordRootFollow), static_cast<double>(kChordRootFollow)};
 };
 
+// The nominal frequency of a voice in a structural mode: Degree, Choir (in a chord slot) or ChordTone. Returns
+// 0.0 - "no structural target" - for Free, EqualTempered, Just, a Choir voice in no chord slot, an unknown mode
+// and a voice outside [0, TuningEngine::kMaxVoices). A real structural target is never 0, so callers test
+// `hz > 0.0`. Pure (no drift, no glide, no snap memory), noexcept, allocation-free, JUCE-free, any thread:
+// TuningEngine::targetHz() and the editor's readout both use it, so they cannot drift apart. `rootHz` is the
+// global root; the octave and degree are clamped here exactly as targetHz() always did.
+double structuralTargetHz(int voice, const VoiceTuning& tuning, double rootHz) noexcept;
+
 // Computes each voice's target frequency from ONE shared root, never neighbour to neighbour, so
 // intervals cannot accumulate comma drift. Allocation-free; call from the audio thread only
 // (setSnapCandidates() is the one exception: message thread, see below).
@@ -65,6 +73,9 @@ public:
     void reset() noexcept;
     // Root as a MIDI note plus cents (pitchToHz conventions). Non-finite input is replaced by A2.
     void setRoot(double midiNote, double cents = 0.0) noexcept;
+    // The frequency setRoot() stores for a note and cents (same clamping, non-finite note -> A2, non-finite
+    // cents -> 0). Pure, so the editor can show the root without touching the engine.
+    static double rootNoteToHz(double midiNote, double cents = 0.0) noexcept;
     // Publishes the Just-mode candidate set (default: the just scale). Wait-free, allocation-free.
     //
     // Thread contract (exactly one thread in each role):

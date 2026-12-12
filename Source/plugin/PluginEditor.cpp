@@ -109,10 +109,13 @@ std::vector<juce::String> EthernautaEditor::watchedParameterIds()
                                  VoiceParam::Tuning, VoiceParam::Degree, VoiceParam::Octave, VoiceParam::Snap,
                                  VoiceParam::Link, VoiceParam::ToneChord, VoiceParam::ToneNote})
             ids.emplace_back(ethernauta::plugin::parameterId(i, which));
-    // The chord role badges depend on both chords and both chord toggles.
+    // The chord role badges depend on both chords and both chord toggles; the pitch knob readouts also on both
+    // chord roots and on the global root.
+    ids.emplace_back(ethernauta::plugin::kRootParamId);
     for (int c = 0; c < ethernauta::plugin::kNumChoirs; ++c) {
         ids.emplace_back(ethernauta::plugin::kChoirChordParamIds[c]);
         ids.emplace_back(ethernauta::plugin::kChoirOnParamIds[c]);
+        ids.emplace_back(ethernauta::plugin::kChoirRootParamIds[c]);
     }
     return ids;
 }

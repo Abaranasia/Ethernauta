@@ -9,6 +9,8 @@
 #include <ethernauta/VoiceParams.h>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <set>
 #include <string>
 
@@ -798,10 +800,12 @@ TEST_CASE("Every voice panel has a link selector with None and V1..V6", "[plugin
         CHECK(c.link->getItemText(0) == "None");
         CHECK(c.link->getItemText(6) == "V6");
         CHECK(c.link->getSelectedItemIndex() == 0);
-        // Unlinked: every control is enabled, as before.
-        for (auto* comp : std::initializer_list<juce::Component*>{c.waveform, c.tuning, c.degree, c.link, c.octave,
-                                                                   c.snap, c.gain, c.pitch, c.latch})
+        // Unlinked: every control is enabled, as before, except the Degree selector: the engine reads the degree
+        // only in Degree tuning, so at the default Free tuning it is disabled (deliberate change of the old pin).
+        for (auto* comp : std::initializer_list<juce::Component*>{c.waveform, c.tuning, c.link, c.octave, c.snap, c.gain,
+                                                                   c.pitch, c.latch})
             CHECK(comp->isEnabled());
+        CHECK_FALSE(c.degree->isEnabled());
         // The panel's link selector stays inside the panel and clear of its siblings.
         CHECK(panel->getLocalBounds().contains(c.link->getBounds()));
         for (auto* other : panel->getChildren()) {
@@ -867,11 +871,12 @@ TEST_CASE("A linked voice's controls are locked and show the source's values wit
     CHECK(raw(proc, voiceId(1, "gain")) == Catch::Approx(-20.0f));
     CHECK(totalNotifications() == 1);
 
-    // Unlinking unlocks the controls and shows the follower's own values again.
+    // Unlinking unlocks the controls and shows the follower's own values again. The follower's own tuning is Free,
+    // so its Degree selector stays disabled (deliberate change of the old pin); the shown degree is its own again.
     setPlain(proc, voiceId(1, "link"), 0.0f);
-    for (auto* comp : std::initializer_list<juce::Component*>{c.waveform, c.tuning, c.degree, c.octave, c.snap, c.gain,
-                                                               c.pitch})
+    for (auto* comp : std::initializer_list<juce::Component*>{c.waveform, c.tuning, c.octave, c.snap, c.gain, c.pitch})
         CHECK(comp->isEnabled());
+    CHECK_FALSE(c.degree->isEnabled());
     CHECK(c.gain->getValue() == Catch::Approx(-20.0));
     CHECK(c.pitch->getValue() == Catch::Approx(50.0));
     CHECK(c.waveform->getSelectedItemIndex() == 0);
@@ -1179,4 +1184,405 @@ TEST_CASE("The single program has a name: VST3 hosts and the VST3 validator reje
     REQUIRE(proc.getNumPrograms() == 1);
     CHECK(proc.getCurrentProgram() == 0);
     CHECK(proc.getProgramName(0).isNotEmpty());
+}
+
+// ---- makeVoiceTuning / ChordGlobals / chordFromRaw (extracted from processBlock; same mapping as before) ------
+
+TEST_CASE("chordFromRaw rounds and clamps a chord parameter value to a valid chord", "[plugin][params][tuning]")
+{
+    using ethernauta::ChoirChord;
+    CHECK(ep::chordFromRaw(0.0f) == ChoirChord::Major);
+    CHECK(ep::chordFromRaw(4.0f) == ChoirChord::Sus2);
+    CHECK(ep::chordFromRaw(4.4f) == ChoirChord::Sus2);
+    CHECK(ep::chordFromRaw(4.6f) == ChoirChord::Sus4);
+    CHECK(ep::chordFromRaw(6.5f) == ChoirChord::Min7); // lround rounds half away from zero
+    CHECK(ep::chordFromRaw(9.0f) == ChoirChord::Add9);
+    CHECK(ep::chordFromRaw(99.0f) == ChoirChord::Add9);
+    CHECK(ep::chordFromRaw(-3.0f) == ChoirChord::Major);
+}
+
+TEST_CASE("makeVoiceTuning maps resolved settings and chord globals exactly as processBlock always did",
+          "[plugin][params][tuning]")
+{
+    using ethernauta::ChoirChord;
+    using ethernauta::TuningMode;
+    ethernauta::LinkedVoiceSettings s;
+    s.tuning = 3.6f; // rounds to 4 = In chord
+    // Fractions above .5 so that lround, truncation and floor all give different results:
+    // 10.6 -> 11 (trunc and floor give 10), -1.6 -> -2 (trunc gives -1), 0.6 -> 1, 1.6 -> 2.
+    s.degree = 10.6f;
+    s.octave = -1.6f;
+    s.snap = 0.25f;
+    s.toneChord = 0.6f;
+    s.toneNote = 1.6f;
+    ep::ChordGlobals g;
+    g.chords[0] = ChoirChord::Minor;
+    g.chords[1] = ChoirChord::Dom7;
+    g.on[0] = false;
+    g.on[1] = true;
+    g.roots[0] = 52.0;
+    g.roots[1] = 11.0;
+    const auto t = ep::makeVoiceTuning(s, g, 7.5);
+    CHECK(t.mode == TuningMode::Choir);
+    CHECK(t.degree == 11);
+    CHECK(t.octave == -2);
+    CHECK(t.snapStrength == 0.25);
+    CHECK(t.toneChoir == 1);
+    CHECK(t.toneNote == 2);
+    CHECK(t.snapHysteresisCents == 7.5);
+    CHECK(t.choirChords[0] == ChoirChord::Minor);
+    CHECK(t.choirChords[1] == ChoirChord::Dom7);
+    CHECK_FALSE(t.choirOn[0]);
+    CHECK(t.choirOn[1]);
+    CHECK(t.chordRootNote[0] == 52.0);
+    CHECK(t.chordRootNote[1] == 11.0);
+}
+
+TEST_CASE("makeVoiceTuning clamps the tuning mode, the tone choir and the tone note", "[plugin][params][tuning]")
+{
+    using ethernauta::TuningMode;
+    const ep::ChordGlobals g;
+    ethernauta::LinkedVoiceSettings s;
+    s.tuning = 9.0f;
+    s.toneChord = 7.0f;
+    s.toneNote = 9.0f;
+    auto t = ep::makeVoiceTuning(s, g, 3.0);
+    CHECK(t.mode == TuningMode::ChordTone); // the last mode
+    CHECK(t.toneChoir == ep::kNumChoirs - 1);
+    CHECK(t.toneNote == ep::kNumToneNoteChoices - 1);
+    s.tuning = -2.0f;
+    s.toneChord = -1.0f;
+    s.toneNote = -4.0f;
+    t = ep::makeVoiceTuning(s, g, 3.0);
+    CHECK(t.mode == TuningMode::Free);
+    CHECK(t.toneChoir == 0);
+    CHECK(t.toneNote == 0);
+    s.tuning = 3.0f; // Degree: the degree and octave pass through unclamped (the core clamps them)
+    s.degree = 40.0f;
+    s.octave = -9.0f;
+    t = ep::makeVoiceTuning(s, g, 3.0);
+    CHECK(t.mode == TuningMode::Degree);
+    CHECK(t.degree == 40);
+    CHECK(t.octave == -9);
+}
+
+TEST_CASE("The default ChordGlobals are two Major chords, both on, both Following the global root", "[plugin][params][tuning]")
+{
+    const ep::ChordGlobals g;
+    for (int c = 0; c < ep::kNumChoirs; ++c) {
+        CHECK(g.chords[c] == ethernauta::ChoirChord::Major);
+        CHECK(g.on[c]);
+        CHECK(g.roots[c] == static_cast<double>(ethernauta::kChordRootFollow));
+    }
+}
+
+TEST_CASE("A follower takes its source's tuning but the chord globals, never the source's chord roots",
+          "[plugin][params][tuning][link]")
+{
+    using ethernauta::TuningMode;
+    constexpr int n = ep::kNumVoices;
+    std::array<ethernauta::LinkedVoiceSettings, n> stored;
+    std::array<int, n> links{};
+    stored[0].tuning = static_cast<float>(TuningMode::Degree);
+    stored[0].degree = 10.0f;
+    stored[2].tuning = 2.0f;                 // the follower's own mode is Just, replaced by the source's
+    links[2] = 1;                            // voice index 2 follows choice 1 = V1 = voice index 0 = stored[0], the source
+    ep::ChordGlobals g;
+    g.roots[0] = 52.0;
+    g.roots[1] = 60.0;
+    // `own` is the source's tuning built with the same globals. The globals are the only chord-root input of
+    // makeVoiceTuning (its signature has no other source for them), so "never copies the source's roots" is also
+    // enforced by the signature; this test pins the resulting values.
+    const auto own = ep::makeVoiceTuning(stored[0], g, 3.0);
+    const auto resolved = ethernauta::resolveLinkedSettings(2, links.data(), stored.data(), n);
+    const auto follower = ep::makeVoiceTuning(resolved, g, 3.0);
+    CHECK(follower.mode == TuningMode::Degree);
+    CHECK(follower.degree == own.degree);
+    CHECK(follower.chordRootNote[0] == 52.0);
+    CHECK(follower.chordRootNote[1] == 60.0);
+}
+
+// ---- Pitch knob readout: in Degree, In chord (in a slot) and Chord Tone the knob shows the played note ----
+
+namespace {
+constexpr float kTuningDegree = 3.0f;
+constexpr float kDegreeFifth = 10.0f; // kJustTable[10] = 3/2
+
+// The note of root * ratio * 2^octave, written out by hand so it does not depend on the code under test.
+double noteOf(double rootNote, double ratio, int octave = 0)
+{
+    return rootNote + 12.0 * std::log2(ratio) + 12.0 * octave;
+}
+
+void expectReadout(const PanelControls& c, double note)
+{
+    CHECK_FALSE(c.pitch->isEnabled());
+    CHECK(c.pitch->getValue() == Catch::Approx(note).margin(0.006));
+}
+
+void expectStored(EthernautaAudioProcessor& proc, const PanelControls& c, int voice, double note)
+{
+    CHECK(c.pitch->isEnabled());
+    CHECK(c.pitch->getValue() == Catch::Approx(note).margin(0.006));
+    CHECK(static_cast<double>(raw(proc, voiceId(voice, "pitch"))) == Catch::Approx(note).margin(0.006));
+}
+} // namespace
+
+TEST_CASE("Degree tuning locks the pitch knob on the played note and never writes the stored pitch",
+          "[plugin][editor][readout]")
+{
+    EthernautaAudioProcessor proc;
+    setPlain(proc, voiceId(0, "pitch"), 50.0f);
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    const auto c = findControls(*panelOf(*editor, 0));
+    CountingListener pitchWrites;
+    proc.getValueTreeState().addParameterListener(voiceId(0, "pitch"), &pitchWrites);
+    expectStored(proc, c, 0, 50.0); // Free: the knob is the stored pitch
+
+    setPlain(proc, voiceId(0, "tuning"), kTuningDegree);
+    setPlain(proc, voiceId(0, "degree"), kDegreeFifth);
+    expectReadout(c, noteOf(45.0, 1.5)); // root A2 = 110 Hz, fifth = 165 Hz
+    CHECK(c.pitch->getTooltip().contains("165.00"));
+    CHECK(c.pitch->getTextFromValue(c.pitch->getValue()).startsWith("52.02")); // the attachment's own note text
+    setPlain(proc, voiceId(0, "octave"), 1.0f);
+    expectReadout(c, noteOf(45.0, 1.5, 1));
+    CHECK(raw(proc, voiceId(0, "pitch")) == Catch::Approx(50.0f)); // the stored pitch is untouched
+    CHECK(pitchWrites.count == 0);
+}
+
+TEST_CASE("In chord voices read out the note of their own slot, from the global or an absolute chord root",
+          "[plugin][editor][readout]")
+{
+    EthernautaAudioProcessor proc;
+    for (int v = 0; v < ep::kNumVoices; ++v) setPlain(proc, voiceId(v, "tuning"), kTuningChoir);
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    std::array<PanelControls, ep::kNumVoices> c;
+    for (int v = 0; v < ep::kNumVoices; ++v) c[static_cast<std::size_t>(v)] = findControls(*panelOf(*editor, v));
+
+    // Both chords Major and Following the global root A2: voices 1-3 are chord 1, voices 4-6 chord 2.
+    expectReadout(c[0], noteOf(45.0, 1.0));
+    expectReadout(c[1], noteOf(45.0, 1.25));
+    expectReadout(c[2], noteOf(45.0, 1.5));
+    expectReadout(c[3], noteOf(45.0, 1.0));
+    expectReadout(c[4], noteOf(45.0, 1.25));
+
+    setPlain(proc, "choir2_root", 52.0f); // chord 2 on an absolute E3
+    expectReadout(c[1], noteOf(45.0, 1.25)); // chord 1 still follows A2
+    expectReadout(c[3], noteOf(52.0, 1.0));
+    expectReadout(c[4], noteOf(52.0, 1.25));
+    expectReadout(c[5], noteOf(52.0, 1.5));
+}
+
+TEST_CASE("Chord Tone reads out its note: Note 4 of a triad is the chord root, and a switched-off chord still counts",
+          "[plugin][editor][readout]")
+{
+    EthernautaAudioProcessor proc;
+    setPlain(proc, voiceId(0, "tuning"), kTuningChordTone);
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    const auto c = findControls(*panelOf(*editor, 0));
+
+    setPlain(proc, voiceId(0, "tonenote"), 3.0f); // Note 4 of the Major triad: past its size, the root
+    expectReadout(c, noteOf(45.0, 1.0));
+    setPlain(proc, voiceId(0, "octave"), 1.0f);
+    expectReadout(c, noteOf(45.0, 1.0, 1));
+    setPlain(proc, voiceId(0, "octave"), 0.0f);
+
+    setPlain(proc, "choir2_on", 0.0f); // Chord 2 switched off, Chord Tone still follows its chord type
+    setPlain(proc, "choir2_chord", 1.0f); // Minor
+    setPlain(proc, voiceId(0, "tonechord"), 1.0f);
+    setPlain(proc, voiceId(0, "tonenote"), 1.0f); // Note 2 = 6/5
+    expectReadout(c, noteOf(45.0, 1.2));
+    setPlain(proc, "choir2_root", 52.0f);
+    expectReadout(c, noteOf(52.0, 1.2));
+}
+
+TEST_CASE("A follower reads out the note of its source's tuning with its own slot, and its Degree selector stays off",
+          "[plugin][editor][readout][link]")
+{
+    EthernautaAudioProcessor proc;
+    setPlain(proc, voiceId(2, "link"), 1.0f); // voice 3 follows V1
+    setPlain(proc, voiceId(1, "link"), 1.0f); // voice 2 follows V1
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    const auto c1 = findControls(*panelOf(*editor, 1));
+    const auto c2 = findControls(*panelOf(*editor, 2));
+
+    setPlain(proc, voiceId(0, "tuning"), kTuningChordTone); // source: Chord Tone, Note 3 = 3/2
+    setPlain(proc, voiceId(0, "tonenote"), 2.0f);
+    expectReadout(c2, noteOf(45.0, 1.5)); // Chord Tone has no slot: the follower plays the same note
+    CHECK_FALSE(c2.degree->isEnabled());
+
+    setPlain(proc, voiceId(0, "tuning"), kTuningDegree); // source: Degree, fifth, one octave up
+    setPlain(proc, voiceId(0, "degree"), kDegreeFifth);
+    setPlain(proc, voiceId(0, "octave"), 1.0f);
+    expectReadout(c2, noteOf(45.0, 1.5, 1));
+    CHECK_FALSE(c2.degree->isEnabled()); // a locked follower never enables Degree, even of a Degree source
+
+    setPlain(proc, voiceId(0, "octave"), 0.0f);
+    setPlain(proc, voiceId(0, "tuning"), kTuningChoir); // source: In chord; each follower takes its OWN slot
+    expectReadout(c1, noteOf(45.0, 1.25)); // voice 2 = member 2 of chord 1
+    expectReadout(c2, noteOf(45.0, 1.5));  // voice 3 = member 3 of chord 1
+}
+
+TEST_CASE("Host automation of the stored pitch keeps the readout; leaving readout restores the stored pitch",
+          "[plugin][editor][readout]")
+{
+    EthernautaAudioProcessor proc;
+    setPlain(proc, voiceId(0, "pitch"), 50.0f);
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    const auto c = findControls(*panelOf(*editor, 0));
+    setPlain(proc, voiceId(0, "tuning"), kTuningDegree);
+    setPlain(proc, voiceId(0, "degree"), kDegreeFifth);
+    expectReadout(c, noteOf(45.0, 1.5));
+
+    setPlain(proc, voiceId(0, "pitch"), 80.0f); // the host automates the stored pitch
+    expectReadout(c, noteOf(45.0, 1.5));
+    CHECK(raw(proc, voiceId(0, "pitch")) == Catch::Approx(80.0f));
+
+    setPlain(proc, voiceId(0, "tuning"), 0.0f); // back to Free: the (new) stored pitch is shown and editable
+    expectStored(proc, c, 0, 80.0);
+    CHECK(c.pitch->getTooltip().isEmpty());
+}
+
+TEST_CASE("A late push of the stored pitch into the readout knob is corrected synchronously",
+          "[plugin][editor][readout]")
+{
+    EthernautaAudioProcessor proc;
+    setPlain(proc, voiceId(0, "tuning"), kTuningDegree);
+    setPlain(proc, voiceId(0, "degree"), kDegreeFifth);
+    setPlain(proc, voiceId(0, "pitch"), 80.0f);
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    const auto c = findControls(*panelOf(*editor, 0));
+    expectReadout(c, noteOf(45.0, 1.5));
+    CountingListener pitchWrites;
+    proc.getValueTreeState().addParameterListener(voiceId(0, "pitch"), &pitchWrites);
+
+    // What SliderParameterAttachment does when it pushes the stored pitch into the knob: slider.setValue(v,
+    // sendNotificationSync). The stored parameter already holds 80, so the attachment's own listener writes nothing,
+    // and nothing but the panel's own onValueChange guard can bring the readout back. The guard must have done so
+    // by the time setValue returns: there is no message pumping here (JUCE_MODAL_LOOPS_PERMITTED is 0).
+    c.pitch->setValue(80.0, juce::sendNotificationSync);
+    expectReadout(c, noteOf(45.0, 1.5));
+    c.pitch->setValue(80.0, juce::sendNotificationSync); // and again: every late push is corrected
+    expectReadout(c, noteOf(45.0, 1.5));
+    CHECK(pitchWrites.count == 0);
+    CHECK(raw(proc, voiceId(0, "pitch")) == Catch::Approx(80.0f)); // the stored pitch is untouched
+}
+
+TEST_CASE("Outside readout a pushed pitch is accepted: the guard is inactive",
+          "[plugin][editor][readout]")
+{
+    EthernautaAudioProcessor proc;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    const auto c = findControls(*panelOf(*editor, 0));
+    setPlain(proc, voiceId(0, "pitch"), 80.0f); // the attachment pushes this into the knob
+    expectStored(proc, c, 0, 80.0);
+    c.pitch->setValue(70.0, juce::sendNotificationSync); // a user edit goes through, and is stored
+    expectStored(proc, c, 0, 70.0);
+
+    // Readout on, then off again: the guard switches off with it.
+    setPlain(proc, voiceId(0, "tuning"), kTuningDegree);
+    expectReadout(c, noteOf(45.0, 1.0));
+    setPlain(proc, voiceId(0, "tuning"), 0.0f);
+    expectStored(proc, c, 0, 70.0);
+    setPlain(proc, voiceId(0, "pitch"), 60.0f);
+    expectStored(proc, c, 0, 60.0);
+}
+
+TEST_CASE("Characterization: Free, 12-TET and Just tuning keep the pitch knob enabled on the stored pitch",
+          "[plugin][editor][readout]")
+{
+    for (const float mode : {0.0f, 1.0f, 2.0f}) { // Free, 12-TET, Just
+        EthernautaAudioProcessor proc;
+        setPlain(proc, voiceId(0, "pitch"), 50.0f);
+        std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+        const auto c = findControls(*panelOf(*editor, 0));
+        INFO("tuning mode " << mode);
+        setPlain(proc, voiceId(0, "tuning"), mode);
+        expectStored(proc, c, 0, 50.0);
+        CHECK(c.pitch->getTooltip().isEmpty());
+        setPlain(proc, voiceId(0, "pitch"), 65.0f);
+        expectStored(proc, c, 0, 65.0);
+    }
+}
+
+TEST_CASE("The readout clamps the knob to the pitch range while the tooltip keeps the exact frequency",
+          "[plugin][editor][readout]")
+{
+    EthernautaAudioProcessor proc;
+    setPlain(proc, voiceId(0, "tuning"), kTuningDegree);
+    setPlain(proc, voiceId(0, "degree"), 0.0f); // unison
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    const auto c = findControls(*panelOf(*editor, 0));
+
+    setPlain(proc, "root", 90.0f);
+    setPlain(proc, voiceId(0, "octave"), 3.0f); // note 126, far above 96
+    CHECK_FALSE(c.pitch->isEnabled());
+    CHECK(c.pitch->getValue() == Catch::Approx(static_cast<double>(ep::kPitchMaxNote)));
+    CHECK(c.pitch->getTooltip().contains(juce::String(plugintest::midiNoteToHz(90.0) * 8.0, 2)));
+
+    setPlain(proc, "root", 12.0f);
+    setPlain(proc, voiceId(0, "octave"), -3.0f); // note -24, far below 12
+    CHECK_FALSE(c.pitch->isEnabled());
+    CHECK(c.pitch->getValue() == Catch::Approx(static_cast<double>(ep::kPitchMinNote)));
+    CHECK(c.pitch->getTooltip().contains(juce::String(plugintest::midiNoteToHz(12.0) / 8.0, 2)));
+}
+
+TEST_CASE("The readout refreshes when the root, a chord type, a chord toggle or a chord root changes",
+          "[plugin][editor][readout]")
+{
+    EthernautaAudioProcessor proc;
+    setPlain(proc, voiceId(0, "tuning"), kTuningDegree);
+    setPlain(proc, voiceId(0, "degree"), kDegreeFifth);
+    setPlain(proc, voiceId(1, "tuning"), kTuningChoir);
+    setPlain(proc, "choir1_chord", 1.0f); // Minor
+    setPlain(proc, "choir2_chord", 4.0f); // Sus2
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    const auto c0 = findControls(*panelOf(*editor, 0));
+    const auto c1 = findControls(*panelOf(*editor, 1));
+    expectReadout(c0, noteOf(45.0, 1.5));
+    expectReadout(c1, noteOf(45.0, 1.2)); // member 2 of chord 1 (Minor)
+
+    setPlain(proc, "root", 57.0f);
+    expectReadout(c0, noteOf(57.0, 1.5));
+    expectReadout(c1, noteOf(57.0, 1.2));
+    setPlain(proc, "choir1_chord", 0.0f); // Major
+    expectReadout(c1, noteOf(57.0, 1.25));
+    setPlain(proc, "choir1_on", 0.0f); // chord 1 off: chord 2 (Sus2, 9/8) takes the voices from the start
+    expectReadout(c1, noteOf(57.0, 1.125));
+    setPlain(proc, "choir2_root", 52.0f);
+    expectReadout(c1, noteOf(52.0, 1.125));
+}
+
+TEST_CASE("An In chord voice in no active slot keeps its knob enabled on the stored pitch",
+          "[plugin][editor][readout]")
+{
+    EthernautaAudioProcessor proc;
+    setPlain(proc, voiceId(2, "tuning"), kTuningChoir);
+    setPlain(proc, "choir1_on", 0.0f);
+    setPlain(proc, "choir2_on", 0.0f); // no active chord: voice 3 is a leftover
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    const auto c = findControls(*panelOf(*editor, 2));
+    expectStored(proc, c, 2, 57.0); // the default pitch of voice 3
+
+    setPlain(proc, "choir1_on", 1.0f); // voice 3 joins chord 1 as member 3
+    expectReadout(c, noteOf(45.0, 1.5));
+    setPlain(proc, "choir1_on", 0.0f); // and leaves it again: the stored pitch comes back
+    expectStored(proc, c, 2, 57.0);
+}
+
+TEST_CASE("The Degree selector is enabled only in Degree tuning on a voice that is not a locked follower",
+          "[plugin][editor][readout]")
+{
+    EthernautaAudioProcessor proc;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(proc.createEditor());
+    const auto c = findControls(*panelOf(*editor, 0));
+    for (const float mode : {0.0f, 1.0f, 2.0f, kTuningChoir, kTuningChordTone}) {
+        setPlain(proc, voiceId(0, "tuning"), mode);
+        CHECK_FALSE(c.degree->isEnabled());
+    }
+    setPlain(proc, voiceId(0, "tuning"), kTuningDegree);
+    CHECK(c.degree->isEnabled());
+    CHECK_FALSE(c.pitch->isEnabled());
+    setPlain(proc, voiceId(0, "link"), 2.0f); // voice 1 follows V2 (Free): locked, disabled
+    CHECK_FALSE(c.degree->isEnabled());
 }

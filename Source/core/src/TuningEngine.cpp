@@ -91,13 +91,48 @@ void TuningEngine::adoptPending() noexcept
     for (auto& m : memory_) m = Memory{}; // old keys name different grid points under the new set
 }
 
-void TuningEngine::setRoot(double midiNote, double cents) noexcept
+double TuningEngine::rootNoteToHz(double midiNote, double cents) noexcept
 {
     // Clamp in double before narrowing: a finite double beyond the float range is undefined behaviour
     // to cast. pitchToHz() applies the same documented limits afterwards.
     const double note = std::isfinite(midiNote) ? clampTo<double>(midiNote, kMinMidiNote, kMaxMidiNote) : 45.0;
     const double c = std::isfinite(cents) ? clampTo<double>(cents, -kMaxCents, kMaxCents) : 0.0;
-    rootHz_ = pitchToHz(static_cast<float>(note), static_cast<float>(c));
+    return pitchToHz(static_cast<float>(note), static_cast<float>(c));
+}
+
+void TuningEngine::setRoot(double midiNote, double cents) noexcept { rootHz_ = rootNoteToHz(midiNote, cents); }
+
+double structuralTargetHz(int voice, const VoiceTuning& tuning, double rootHz) noexcept
+{
+    if (voice < 0 || voice >= TuningEngine::kMaxVoices) return 0.0;
+    const int octave = clampTo(tuning.octave, kMinOctaveOffset, kMaxOctaveOffset);
+    switch (tuning.mode) {
+        case TuningMode::Degree: {
+            const auto& d = kJustTable[clampTo(tuning.degree, 0, kNumJustDegrees - 1)];
+            return rootHz * d.ratio() * std::exp2(static_cast<double>(octave));
+        }
+        case TuningMode::Choir: {
+            const ChoirSlot slot = resolveChoirSlot(tuning.choirChords[0], tuning.choirChords[1], voice, tuning.choirOn[0], tuning.choirOn[1]);
+            if (!slot.inChoir()) return 0.0; // in no chord: no structural target
+            // Each chord may sit on its own absolute root; Follow gives rootHz unchanged.
+            const auto chord = static_cast<std::size_t>(slot.choir);
+            return resolveChordRootHz(tuning.chordRootNote[chord], rootHz)
+                   * choirRatio(tuning.choirChords[chord], slot.member)
+                   * std::exp2(static_cast<double>(octave));
+        }
+        case TuningMode::ChordTone: {
+            // Follows the chosen choir's chord type even when that choir is switched off; no slot.
+            const std::size_t choir = tuning.toneChoir == 1 ? 1u : 0u;
+            return resolveChordRootHz(tuning.chordRootNote[choir], rootHz)
+                   * chordToneRatio(tuning.choirChords[choir], tuning.toneNote)
+                   * std::exp2(static_cast<double>(octave));
+        }
+        case TuningMode::Free:
+        case TuningMode::EqualTempered:
+        case TuningMode::Just:
+            break;
+    }
+    return 0.0;
 }
 
 double TuningEngine::targetHz(int voice, const VoiceTuning& tuning, double freeHz) noexcept
@@ -110,12 +145,15 @@ double TuningEngine::targetHz(int voice, const VoiceTuning& tuning, double freeH
     const int octave = clampTo(tuning.octave, kMinOctaveOffset, kMaxOctaveOffset);
     const SnapCandidates& candidates = slots_[readIdx_]; // fixed for this call: only adoptPending() moves it
 
+    // Degree, Choir in a chord slot and ChordTone: the root-relative nominal pitch, ignoring the voice's own
+    // pitch, with no snap memory. The same function the editor's readout calls.
+    const double structural = structuralTargetHz(voice, tuning, rootHz_);
+    if (structural > 0.0) {
+        mem.mode = tuning.mode;
+        return structural;
+    }
+
     switch (tuning.mode) {
-        case TuningMode::Degree: {
-            mem.mode = TuningMode::Degree;
-            const auto& d = kJustTable[clampTo(tuning.degree, 0, kNumJustDegrees - 1)];
-            return rootHz_ * d.ratio() * std::exp2(static_cast<double>(octave));
-        }
         case TuningMode::Just: {
             const double cents = ratioToCents(f / rootHz_);
             if (candidates.size() == 0) {
@@ -148,26 +186,9 @@ double TuningEngine::targetHz(int voice, const VoiceTuning& tuning, double freeH
             mem.key = key;
             return keyHz(tuning.mode, key, octave, rootHz_);
         }
-        case TuningMode::Choir: {
-            const ChoirSlot slot = resolveChoirSlot(tuning.choirChords[0], tuning.choirChords[1], voice, tuning.choirOn[0], tuning.choirOn[1]);
-            if (!slot.inChoir()) break; // in no chord: plays its own pitch like Free (no octave, no drift)
-            // A chord member from the shared root; the voice's own pitch is ignored. No snap memory.
-            mem.mode = TuningMode::Choir;
-            // Each chord may sit on its own absolute root; Follow gives rootHz_ unchanged.
-            const auto chord = static_cast<std::size_t>(slot.choir);
-            return resolveChordRootHz(tuning.chordRootNote[chord], rootHz_)
-                   * choirRatio(tuning.choirChords[chord], slot.member)
-                   * std::exp2(static_cast<double>(octave));
-        }
-        case TuningMode::ChordTone: {
-            // A free voice on one note of a chord: it follows the chosen choir's chord type live and keeps
-            // following it when that choir is switched off. No slot, no snap memory, own pitch ignored.
-            mem.mode = TuningMode::ChordTone;
-            const std::size_t choir = tuning.toneChoir == 1 ? 1u : 0u;
-            return resolveChordRootHz(tuning.chordRootNote[choir], rootHz_)
-                   * chordToneRatio(tuning.choirChords[choir], tuning.toneNote)
-                   * std::exp2(static_cast<double>(octave));
-        }
+        case TuningMode::Degree:    // handled by structuralTargetHz() above
+        case TuningMode::Choir:     // a voice in no chord plays its own pitch like Free (no octave, no drift)
+        case TuningMode::ChordTone: // handled by structuralTargetHz() above
         case TuningMode::Free:
             break;
     }

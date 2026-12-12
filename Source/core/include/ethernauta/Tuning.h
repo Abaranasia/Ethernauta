@@ -2,6 +2,7 @@
 #include <ethernauta/VoiceParams.h>
 
 #include <cmath>
+#include <limits>
 
 namespace ethernauta {
 
@@ -14,6 +15,19 @@ inline double semitonesToRatio(double semitones) noexcept { return std::exp2(sem
 // Equal-tempered frequency of a (fractional) MIDI note, A4 = 69 = 440 Hz. Same convention as
 // pitchToHz(), without its range clamping.
 inline double midiNoteToHz(double note) noexcept { return 440.0 * std::exp2((note - 69.0) / 12.0); }
+
+// Inverse of midiNoteToHz(): the fractional MIDI note of a frequency, A4 = 440 Hz = 69. Finite for ANY input:
+// a frequency that is not positive (including NaN and -inf) gives 0; a positive one is limited to the normal
+// double range first (so +inf and denormals cannot overflow or underflow the division), which keeps the result
+// a finite, monotone note number.
+inline double hzToMidiNote(double hz) noexcept
+{
+    if (!(hz > 0.0)) return 0.0; // also catches NaN
+    constexpr double kLowest = std::numeric_limits<double>::min();
+    constexpr double kHighest = std::numeric_limits<double>::max();
+    const double bounded = hz < kLowest ? kLowest : (hz > kHighest ? kHighest : hz);
+    return 69.0 + 12.0 * std::log2(bounded / 440.0);
+}
 
 // Octave folding: result in [0, 1200) cents / [1, 2) ratio.
 inline double foldCents(double cents) noexcept
