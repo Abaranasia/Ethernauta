@@ -140,6 +140,16 @@ VoicePanel::VoicePanel(juce::AudioProcessorValueTreeState& apvts, int voiceIndex
     octaveAttachment_ = std::make_unique<SliderAttachment>(apvts, parameterId(voiceIndex, VoiceParam::Octave), octave_);
     snapAttachment_ = std::make_unique<SliderAttachment>(apvts, parameterId(voiceIndex, VoiceParam::Snap), snap_);
     linkAttachment_ = std::make_unique<ComboAttachment>(apvts, parameterId(voiceIndex, VoiceParam::Link), link_);
+
+    // Stale-push guard. SliderParameterAttachment pushes a host change into the knob with slider.setValue(v,
+    // sendNotificationSync), which calls this synchronously (after the attachment's own listener). While the
+    // readout is shown and the value differs from it, put the readout straight back: dontSendNotification does not
+    // call onValueChange or the attachment again, so this cannot re-enter, and no async work is left behind.
+    pitch_.onValueChange = [this] {
+        if (!pitchShowsReadout_ || pitch_.getValue() == readoutValue_) return;
+        pitch_.setValue(readoutValue_, juce::dontSendNotification);
+        pitch_.repaint();
+    };
 }
 
 void VoicePanel::showLinkSource(juce::AudioProcessorValueTreeState& apvts, int sourceVoice)
@@ -147,8 +157,8 @@ void VoicePanel::showLinkSource(juce::AudioProcessorValueTreeState& apvts, int s
     using ethernauta::plugin::parameterId;
     using ethernauta::plugin::VoiceParam;
     const bool locked = sourceVoice >= 0;
-    for (juce::Component* c : std::initializer_list<juce::Component*>{&waveform_, &tuning_, &degree_, &octave_, &snap_,
-                                                                       &gain_, &pitch_})
+    // The Degree selector and the pitch knob are enabled below: they depend on the tuning shown, not only on the link.
+    for (juce::Component* c : std::initializer_list<juce::Component*>{&waveform_, &tuning_, &octave_, &snap_, &gain_})
         c->setEnabled(!locked);
     // The values this voice plays: the source's while linked, its own otherwise.
     const int shown = locked ? sourceVoice : voiceIndex_;
@@ -156,9 +166,12 @@ void VoicePanel::showLinkSource(juce::AudioProcessorValueTreeState& apvts, int s
         return apvts.getRawParameterValue(parameterId(shown, which))->load();
     };
     // Chord and Note matter only in Chord Tone tuning, and never on a follower (its values are display only).
-    const bool toneActive = !locked && juce::roundToInt(plain(VoiceParam::Tuning)) == ethernauta::plugin::kTuningChordToneIndex;
+    const int shownTuning = juce::roundToInt(plain(VoiceParam::Tuning));
+    const bool toneActive = !locked && shownTuning == ethernauta::plugin::kTuningChordToneIndex;
     toneChord_.setEnabled(toneActive);
     toneNote_.setEnabled(toneActive);
+    // The engine reads the degree only in Degree tuning (and never on a locked follower, whose values are display only).
+    degree_.setEnabled(!locked && shownTuning == static_cast<int>(ethernauta::TuningMode::Degree));
     refreshChordBadge(apvts, shown);
 
     // While linked show the source's values; on the way back show this voice's own stored values again
@@ -177,6 +190,50 @@ void VoicePanel::showLinkSource(juce::AudioProcessorValueTreeState& apvts, int s
         pitch_.setValue(static_cast<double>(plain(VoiceParam::Pitch)), juce::dontSendNotification);
     }
     linkLocked_ = locked;
+    // Last, so the readout wins over the link push above (a follower shows the note it plays, not the source's pitch).
+    refreshPitchReadout(apvts, shown, locked);
+}
+
+void VoicePanel::refreshPitchReadout(juce::AudioProcessorValueTreeState& apvts, int shownVoice, bool locked)
+{
+    namespace ep = ethernauta::plugin;
+    using ep::VoiceParam;
+    auto plain = [&apvts](const juce::String& id) { return apvts.getRawParameterValue(id)->load(); };
+
+    // Build this voice's effective VoiceTuning exactly as processBlock does: the shown voice's (link-resolved)
+    // settings, plus the global chord inputs. The editor never calls the engine; it only uses the pure helpers.
+    ethernauta::LinkedVoiceSettings s;
+    s.tuning = plain(ep::parameterId(shownVoice, VoiceParam::Tuning));
+    s.degree = plain(ep::parameterId(shownVoice, VoiceParam::Degree));
+    s.octave = plain(ep::parameterId(shownVoice, VoiceParam::Octave));
+    s.toneChord = plain(ep::parameterId(shownVoice, VoiceParam::ToneChord));
+    s.toneNote = plain(ep::parameterId(shownVoice, VoiceParam::ToneNote));
+    ep::ChordGlobals globals;
+    for (int c = 0; c < ep::kNumChoirs; ++c) {
+        globals.chords[c] = ep::chordFromRaw(plain(ep::kChoirChordParamIds[c]));
+        globals.on[c] = plain(ep::kChoirOnParamIds[c]) >= 0.5f;
+        globals.roots[c] = static_cast<double>(plain(ep::kChoirRootParamIds[c]));
+    }
+    const ethernauta::VoiceTuning tuning = ep::makeVoiceTuning(s, globals, 0.0);
+    const double rootHz = ethernauta::TuningEngine::rootNoteToHz(static_cast<double>(plain(ep::kRootParamId)));
+    // The chord slot is this voice's OWN position, also for a follower. 0 = no structural target (stay editable).
+    const double targetHz = ethernauta::structuralTargetHz(voiceIndex_, tuning, rootHz);
+    const bool readout = targetHz > 0.0;
+
+    if (readout) {
+        const double note = ethernauta::hzToMidiNote(targetHz);
+        // The knob clamps to its range; the tooltip keeps the exact note and frequency.
+        pitch_.setValue(note, juce::dontSendNotification);
+        readoutValue_ = pitch_.getValue();
+        pitch_.setTooltip("Played note " + juce::String(note, 2) + " = " + juce::String(targetHz, 2)
+                          + " Hz. Set by the tuning mode; the stored pitch is kept.");
+    } else if (pitchShowsReadout_) {
+        // Leaving readout: show the stored pitch again (the attachment only pushes changes).
+        pitch_.setValue(static_cast<double>(plain(ep::parameterId(shownVoice, VoiceParam::Pitch))), juce::dontSendNotification);
+        pitch_.setTooltip(juce::String());
+    }
+    pitchShowsReadout_ = readout;
+    pitch_.setEnabled(!locked && !readout);
 }
 
 void VoicePanel::refreshChordBadge(juce::AudioProcessorValueTreeState& apvts, int shownVoice)

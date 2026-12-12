@@ -22,8 +22,8 @@ The knob shows the note through `setValue(..., dontSendNotification)`. The attac
 | Global inputs | The panel reads `root`, both `choir{n}_root`, both chords and both toggles from APVTS raw values. The editor only watches them. | New `showLinkSource` arguments | The panel already reads globals this way (`refreshChordBadge`, :194-196). The public API is unchanged. |
 | Enable rules | `pitch_` is enabled when `!locked && !readout`. `degree_` is enabled when `!locked && mode == Degree` (the precedent is `toneActive`, :159). | Leaving Degree always enabled | The engine reads `degree` only in Degree (:114-117). |
 | Readout flag | `pitchShowsReadout_` and `readoutValue_`. When readout ends, the stored pitch of `shown` is pushed back with `dontSendNotification`. | Writing the parameter | Same pattern as `linkLocked_` (:164-179). The stored pitch is never written. |
-| Stale attachment push | (1) The existing async `refreshLinks` re-asserts the readout (`PluginEditor.cpp:128-135`). (2) A `pitch_.onValueChange` guard resets `readoutValue_` while the flag is set. | Relying only on the async update | The order of the attachment's async message and the editor's is a JUCE detail. The attachment pushes with `sendNotificationSync`, which fires `onValueChange`. Our own `setValue(dontSendNotification)` does not, so there is no recursion. |
-| Text box | Keep the default 80x20 box | Widening it | The same format already fits: `editor.png` shows "61.00 (C#4)". The user must still check readability while disabled. |
+| Stale attachment push | (1) The existing async `refreshLinks` re-asserts the readout (`PluginEditor.cpp:128-135`). (2) A SYNCHRONOUS `pitch_.onValueChange` guard: while `pitchShowsReadout_` is set and the knob value differs from `readoutValue_`, it immediately calls `pitch_.setValue(readoutValue_, dontSendNotification)` and repaints. It never uses `sendNotification`. No re-entry flag is needed: `dontSendNotification` does not call `onValueChange` or the attachment. | Relying only on the async update; the guard merely resetting `readoutValue_` (superseded by task 3.4) | Verified in the JUCE 9.0.0 source: `SliderParameterAttachment::setValue` pushes with `slider.setValue(v, sendNotificationSync)` (`juce_ParameterAttachments.cpp:183-187`); `Slider::Pimpl::setValue` -> `triggerChangeMessage` -> `handleAsyncUpdate` runs the slider listeners (the attachment's own, `ignoreCallbacks` set) and THEN `owner.onValueChange` (`juce_Slider.cpp:237,351-374`), all synchronously. So the guard runs after every push, whatever the ordering against the editor's refresh, and the knob is already correct when `setValue` returns. No async lifetime (SafePointer) risk and nothing to pump in tests (the plugin build has no modal dispatch loop). A push of an equal value is a no-op in `Slider::setValue` (`juce_Slider.cpp:218`), so nothing needs correcting then. |
+| Text box | Keep the default 80x20 box | Widening it | The same format already fits: `editor.png` shows "61.00 (C#4)". The user verifies readability while disabled (manual item). |
 | Out-of-range note | The slider clamps to 12..96 (`ParameterLayout.h:173-174`). The tooltip shows the exact note and Hz. | Clamping in the core | `hzToMidiNote` stays a pure inverse. |
 
 ## Data Flow
@@ -42,9 +42,27 @@ The order inside `showLinkSource` is: the enable loop, the tone and Degree gatin
 ```cpp
 // TuningEngine.h, after VoiceTuning. Pure, noexcept, any thread. 0.0 = no structural target.
 double structuralTargetHz(int voice, const VoiceTuning& tuning, double rootHz) noexcept;
-// Tuning.h. Inverse of midiNoteToHz. Returns 0.0 for hz that is not positive or is NaN.
-inline double hzToMidiNote(double hz) noexcept { return hz > 0.0 ? 69.0 + 12.0 * std::log2(hz / 440.0) : 0.0; }
+// Tuning.h. Inverse of midiNoteToHz (hzToMidiNote(midiNoteToHz(n)) == n within double tolerance). Finite for ANY
+// input: 0.0 for hz that is not positive or is NaN (including -inf); a positive hz is first limited to the normal
+// double range, so +inf and denormals give a finite, monotone note.
+inline double hzToMidiNote(double hz) noexcept;
+
+// ParameterLayout.h (plugin, pure, noexcept, allocation-free, any thread).
+// The block-wide chord inputs, shared by every voice; built ONCE per block from the raw parameter values.
+struct ChordGlobals {
+    ethernauta::ChoirChord chords[kNumChoirs];  // chord type per choir (already clamped to a valid ChoirChord)
+    bool on[kNumChoirs];                        // chord switched on (an off chord takes no voices)
+    double roots[kNumChoirs];                   // raw chord-root parameter; 11 = Follow; the core sanitises it
+};                                              // defaults: Major, on, Follow (kChordRootFollow)
+// A chord parameter's raw value as a ChoirChord: lround, then clamped to 0..kNumChoirChords-1.
+ethernauta::ChoirChord chordFromRaw(float raw) noexcept;
+// The effective VoiceTuning: `s` = settings AFTER link resolution, `g` = chord globals. The chord arrays are taken
+// from `g`, never from `s`, so a follower never copies a source's chord values (the signature enforces it).
+ethernauta::VoiceTuning makeVoiceTuning(const ethernauta::LinkedVoiceSettings& s, const ChordGlobals& g,
+                                        double snapHysteresisCents) noexcept;
 ```
+
+`processBlock` and `VoicePanel::refreshPitchReadout` both build the tuning this way. The editor passes `0.0` as the hysteresis (the structural modes ignore it) and never calls the engine.
 
 Each mode keeps its operand order exactly:
 - Degree: `rootHz * d.ratio() * std::exp2(double(octave))`.
@@ -62,12 +80,12 @@ The octave and degree clamps are the same as `TuningEngine.cpp:110,116`.
 | `Source/core/src/TuningEngine.cpp` | Modify | Defines both functions; `setRoot` and `targetHz` delegate |
 | `Source/plugin/ParameterLayout.h` | Modify | Adds `ChordGlobals`, `chordFromRaw` and `makeVoiceTuning` |
 | `Source/plugin/PluginProcessor.cpp` | Modify | `processBlock` uses them (no change in behaviour) |
-| `Source/plugin/VoicePanel.h/.cpp` | Modify | Adds the flag and cache, `refreshPitchReadout`, the guard and Degree gating; rewrites the comment at :71-72 |
+| `Source/plugin/VoicePanel.h/.cpp` | Modify | Adds the flag and cache, `refreshPitchReadout`, the synchronous `onValueChange` guard and Degree gating; rewrites the comment at :71-72 |
 | `Source/plugin/PluginEditor.cpp` | Modify | `watchedParameterIds` adds `kRootParamId` and `kChoirRootParamIds[c]` |
 | `tests/test_voice_target.cpp` | Create | Core tests |
 | `tests/CMakeLists.txt` | Modify | Registers the new file after `test_chord_role.cpp` (:39) |
 | `tests/plugin/test_plugin_params.cpp` | Modify | Updates the pins at :802-804 and :872-874 (Degree disabled while Free); adds the readout tests |
-| `README.md` | Modify | Rewrites :55 |
+| `README.md` | Modify | Rewrites :55 and adds the readout note |
 
 ## Testing Strategy (strict TDD, RED first)
 
@@ -94,7 +112,7 @@ No migration is required: there are no new parameters, no state change and no sc
 
 ## Size Forecast
 
-About 520 changed lines (core about 60, plugin about 140, tests about 300, docs about 20). This is under the 800 budget, so it ships as one PR.
+About 520 changed lines (core about 60, plugin about 140, tests about 300, docs about 20). This is under the 800 budget, so it ships as one PR. Batch 1 (core and helpers) alone was about 800 changed lines because of a 468-line new test file, so the work is committed in two batches, each with its own review budget.
 
 ## Open Questions
 

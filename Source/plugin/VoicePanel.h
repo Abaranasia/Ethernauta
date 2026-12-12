@@ -44,8 +44,10 @@ public:
     // link copies (waveform, tuning, degree, octave, snap, gain, pitch, chord tone choir and note) are disabled and display the source's
     // values; the latch and the link selector stay editable. This only changes what is displayed: it never
     // writes a parameter, so the voice's own stored values come back when the link is removed.
-    // The Chord and Note selectors are additionally disabled whenever the tuning shown is not Chord Tone, so this
-    // is also the refresh to call when the voice's tuning changes.
+    // The Chord and Note selectors are additionally disabled whenever the tuning shown is not Chord Tone, and the
+    // Degree selector whenever it is not Degree, so this is also the refresh to call when the voice's tuning changes.
+    // In Degree, In chord (in a chord slot) and Chord Tone the pitch knob is disabled and shows the note played
+    // (a follower: its own slot's note); it still never writes a parameter.
     void showLinkSource(juce::AudioProcessorValueTreeState& apvts, int sourceVoice);
 
     // Height of the chord role badge row: two lines of 12 pt text (the longest text, "-> Chord 1 . Note 3 (off)",
@@ -57,9 +59,15 @@ public:
 private:
     // Re-derives the chord role badge from the parameters; `shownVoice` supplies the tuning and tone settings.
     void refreshChordBadge(juce::AudioProcessorValueTreeState& apvts, int shownVoice);
+    // In Degree, In chord (in an active slot) and Chord Tone the engine ignores the stored pitch, so the knob shows
+    // the note the voice plays instead and is disabled. Uses the shown voice's settings and this voice's own slot.
+    // It only sets the knob (dontSendNotification); the stored pitch parameter is never written.
+    void refreshPitchReadout(juce::AudioProcessorValueTreeState& apvts, int shownVoice, bool locked);
 
     int voiceIndex_ = 0;
     bool linkLocked_ = false;
+    bool pitchShowsReadout_ = false; // the pitch knob currently shows the readout, not the stored pitch
+    double readoutValue_ = 0.0;      // the knob value the readout set (after the knob's own range clamp)
     using ComboAttachment = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
     using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;
     using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
@@ -68,8 +76,9 @@ private:
     ChordRoleBadge chordBadge_;
     juce::ComboBox waveform_;
     juce::ToggleButton latch_{"Latch"};
-    // Tuning: mode and degree are choice parameters, the octave an integer slider. The pitch dial stays
-    // enabled in every mode: Free, 12-TET and Just use it as the value to tune; only Degree ignores it.
+    // Tuning: mode and degree are choice parameters, the octave an integer slider. The pitch dial is enabled in
+    // Free, 12-TET and Just (the value to tune) and for an In chord voice in no chord slot; in Degree, In chord (in
+    // a slot) and Chord Tone it is disabled and shows the played note. The Degree selector is enabled in Degree only.
     juce::ComboBox tuning_;
     juce::Label tuningLabel_;
     juce::ComboBox degree_;

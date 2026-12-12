@@ -2,7 +2,8 @@
 
 > Source: Engram `sdd/pitch-knob-readout/explore` (observation #833) plus the orchestrator brief that carried the
 > explorer's full recommendation. The explorer had no file-write tool; this file records its findings faithfully.
-> Line references were spot-checked against HEAD 18e9338 (branch `feat/per-chord-root`).
+> Line references were spot-checked against HEAD 18e9338 (then on branch `feat/per-chord-root`; per-chord-root is
+> committed and the change now lives on `feat/pitch-knob-readout`).
 
 ## User request
 
@@ -67,7 +68,7 @@ selected chord." Screenshot-confirmed: Chord Tone voices show stale stored pitch
 - Engine refactor must be bit-identical (exact test).
 - Attachment pushes (host automation of the stored pitch) can overwrite the readout; re-assert on the async
   refresh.
-- Pitch text box is ~80 px; `55.87 (A3)` may truncate.
+- Pitch text box is ~80 px; `55.87 (A3)` may truncate. Decision: keep the default 80x20 box; the user verifies it visually.
 - Disabled knob legibility (JUCE dims disabled components).
 - clang `-Werror` on Linux CI (MSVC misses warnings).
 - Displayed note excludes Choir drift and glide (nominal target only).
@@ -78,4 +79,5 @@ Audio-path behaviour changes, new parameters, state changes (no schema bump), a 
 
 ## Forecast
 
-About 400 changed lines; single PR under the 800-line budget.
+Originally about 400 changed lines; revised to about 520 for the whole change (batch 1 alone was about 800 because
+its tests are a 468-line new file). Still under the 800-line budget as a single PR; committed in two batches.

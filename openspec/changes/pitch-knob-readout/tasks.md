@@ -23,7 +23,7 @@ Fallback if the diff passes 800: core (P1) as PR 1, plugin+editor+docs (P2-P4) a
 | Unit | Goal | Likely PR | Focused test command | Runtime harness | Rollback boundary |
 |------|------|-----------|----------------------|-----------------|-------------------|
 | 1 | Core `structuralTargetHz`, `hzToMidiNote`, `rootNoteToHz`, targetHz refactor | PR 1 | `ctest --test-dir build -C Release -R "voice_target|tuning|choir|chord_role|no_juce"` | Catch2 exact-equality tests | Source/core + tests/ |
-| 2 | Plugin helpers, editor readout, docs | PR 1 | `cmake --build build-plugin --target ethernauta_plugin_tests` then run it | pluginval in CI; manual editor check | Source/plugin + Tests/plugin + README |
+| 2 | Plugin helpers, editor readout, docs | PR 1 | `cmake --build build-plugin --target ethernauta_plugin_tests` then run it | pluginval in CI; manual editor check | Source/plugin + tests/plugin + README |
 
 ## Phase 1: Core (strict TDD: RED -> see fail for the right reason -> GREEN -> see pass)
 
@@ -39,26 +39,32 @@ Fallback if the diff passes 800: core (P1) as PR 1, plugin+editor+docs (P2-P4) a
 
 ## Phase 2: Plugin helpers
 
-- [x] 2.1 RED `Tests/plugin/test_plugin_params.cpp`: `makeVoiceTuning`/`chordFromRaw` mapping equals pre-extraction values; chord roots assigned AFTER link resolution.
+- [x] 2.1 RED `tests/plugin/test_plugin_params.cpp`: `makeVoiceTuning`/`chordFromRaw` mapping equals pre-extraction values; chord roots assigned AFTER link resolution.
 - [x] 2.2 GREEN `Source/plugin/ParameterLayout.h`: move `makeVoiceTuning`, `ChordGlobals`, `chordFromRaw` from `PluginProcessor.cpp` ~118-135 (pure, noexcept, allocation-free).
 - [x] 2.3 `PluginProcessor.cpp`: build `ChordGlobals` ONCE per block outside the voice loop; call helpers; chord roots set after link resolution; no behaviour change.
 
 ## Phase 3: Editor
 
-- [ ] 3.1 RED `test_plugin_params.cpp` (spec scenarios): readout disables knob with expected value; stored parameter untouched; restore on leaving readout; host automation of stored pitch keeps readout; refresh on root / chord type / chord toggle / chord root change; slot vs leftover; follower of Chord Tone source and of Degree source (Degree selector stays disabled); Degree selector enabled only when effective tuning is Degree and voice not a locked follower; RANGE ENDS: root/octave pushing note above 96 or below 12 clamps knob, tooltip shows exact Hz.
-- [ ] 3.2 Update two pins deliberately at ~802-804 and ~872-874 (Degree disabled at default Free; drop `c.degree` assertion).
-- [ ] 3.3 GREEN `VoicePanel.{h,cpp}`: `refreshPitchReadout` after link push; settings from `shown` voice, follower's OWN voiceIndex_ for slot; root via `rootNoteToHz`; `setEnabled(false)` + `setValue(..., dontSendNotification)`; `pitchShowsReadout_`/`readoutValue_`; exact-Hz tooltip; restore stored pitch on exit.
-- [ ] 3.4 GREEN `pitch_.onValueChange` guard: if `pitchShowsReadout_` and value != `readoutValue_`, re-assert via `MessageManager::callAsync` + SafePointer, setting value with `dontSendNotification` (non-recursive: never `sendNotification`); guard against re-entry.
-- [ ] 3.5 GREEN `degree_` enabled only when `!locked && mode==Degree`.
-- [ ] 3.6 GREEN `PluginEditor.cpp`: `watchedParameterIds` gains `kRootParamId` and `kChoirRootParamIds`.
+- [x] 3.1 RED `test_plugin_params.cpp` (spec scenarios): readout disables knob with expected value; stored parameter untouched; restore on leaving readout; host automation of stored pitch keeps readout; refresh on root / chord type / chord toggle / chord root change; slot vs leftover; follower of Chord Tone source and of Degree source (Degree selector stays disabled); Degree selector enabled only when effective tuning is Degree and voice not a locked follower; RANGE ENDS: root/octave pushing note above 96 or below 12 clamps knob, tooltip shows exact Hz.
+- [x] 3.2 Update two pins deliberately at ~802-804 and ~872-874 (Degree disabled at default Free; drop `c.degree` assertion).
+- [x] 3.3 GREEN `VoicePanel.{h,cpp}`: `refreshPitchReadout` after link push; settings from `shown` voice, follower's OWN voiceIndex_ for slot; root via `rootNoteToHz`; `setEnabled(false)` + `setValue(..., dontSendNotification)`; `pitchShowsReadout_`/`readoutValue_`; exact-Hz tooltip; restore stored pitch on exit.
+- [x] 3.4 GREEN `pitch_.onValueChange` guard: if `pitchShowsReadout_` and value != `readoutValue_`, synchronously reset the knob to `readoutValue_` with `dontSendNotification` and repaint (non-recursive: never `sendNotification`, so no re-entry flag). Replaces the first callAsync/SafePointer version after verify W1. Tests: late `setValue(stale, sendNotificationSync)` is corrected at once; outside readout a push is accepted.
+- [x] 3.5 GREEN `degree_` enabled only when `!locked && mode==Degree`.
+- [x] 3.6 GREEN `PluginEditor.cpp`: `watchedParameterIds` gains `kRootParamId` and `kChoirRootParamIds`.
 
 ## Phase 4: Docs
 
-- [ ] 4.1 `README.md` ~:55 reword; add readout note (locked knob shows played note, exact Hz tooltip). Fix `VoicePanel.h:71-72` comment.
+- [x] 4.1 `README.md` ~:55 reword; add readout note (locked knob shows played note, exact Hz tooltip). Fix `VoicePanel.h:71-72` comment.
 
 ## Phase 5: Verification
 
-- [ ] 5.1 Core `ctest --test-dir build -C Release` incl. `core_links_no_juce` green.
-- [ ] 5.2 Build and run `ethernauta_plugin_tests` explicitly in `build-plugin`.
-- [ ] 5.3 Hand clang -Werror checklist over diff: float/double conversions (`static_cast`), unused vars, shadowing, `size_t` indices (no local clang; CI is the gate).
-- [ ] 5.4 MANUAL (user): tooltip on a disabled knob; legibility of dimmed knob; text-box fit ("61.00 (C#4)"); JUCE attachment ordering vs readout.
+- [x] 5.1 Core `ctest --test-dir build -C Release` incl. `core_links_no_juce` green.
+- [x] 5.2 Build and run `ethernauta_plugin_tests` explicitly in `build-plugin`.
+- [x] 5.3 Hand clang -Werror checklist over diff: float/double conversions (`static_cast`), unused vars, shadowing, `size_t` indices (no local clang; CI is the gate).
+- [ ] 5.4 MANUAL (user, not done by the automatic run; the app was NOT launched):
+  - Tooltip: hover the disabled pitch knob in a readout mode and confirm the exact-Hz tooltip shows (a disabled slider may not show one).
+  - Legibility: the dimmed (disabled) knob and its note text are readable.
+  - Text fit: the default 80x20 text box shows "61.00 (C#4)" and "55.87 (A3)" without truncation.
+  - JUCE attachment ordering: after host automation of the stored pitch, and when changing the tuning, root or chord, the knob never flashes or stays on the stored pitch (the synchronous `onValueChange` guard corrects any push, whatever the ordering; covered by the plugin tests, so this item is a visual spot check only).
+
+Notes (batch 2): The guard is synchronous, so the earlier public test seam `reassertPitchReadout` is gone. The hand clang `-Werror` checklist (5.3) was done over the whole diff; Linux CI remains the gate.

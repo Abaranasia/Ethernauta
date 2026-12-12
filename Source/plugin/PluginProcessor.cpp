@@ -123,8 +123,9 @@ void EthernautaAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         voice.setFrequencyHz(tuner_.targetHz(static_cast<int>(i), vt, freeHz));
         // Drift belongs to voices actually inside a chord: Choir mode and a chord slot. Every other voice
         // (other modes, or a Choir-tuned leftover that plays like Free) passes depth 0 (exactly no drift).
-        const bool inChord = ethernauta::resolveChoirSlot(chordGlobals.chords[0], chordGlobals.chords[1], static_cast<int>(i),
-                                                          chordGlobals.on[0], chordGlobals.on[1]).inChoir();
+        // The slot comes from the same VoiceTuning the engine used, so the two cannot drift apart.
+        const bool inChord = ethernauta::resolveChoirSlot(vt.choirChords[0], vt.choirChords[1], static_cast<int>(i),
+                                                          vt.choirOn[0], vt.choirOn[1]).inChoir();
         voice.setDriftDepth(vt.mode == ethernauta::TuningMode::Choir && inChord ? choirDriftCents : 0.0f);
         voice.setLatched(s.latch); // last: the rest is final when the gate opens
         voice.process(left, numSamples);

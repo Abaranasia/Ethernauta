@@ -33,7 +33,8 @@ Exploration option 3: one pure core function for engine and UI, so display and a
 
 | Area | Impact | Description |
 |------|--------|-------------|
-| `Source/core/include/.../Tuning.h`, `Choir.h`, `src/TuningEngine.cpp` | Modified | New helpers; `targetHz` refactor |
+| `Source/core/include/.../Tuning.h`, `TuningEngine.{h,cpp}` | Modified | New helpers; `targetHz` refactor (`Choir.h` is not touched) |
+| `Source/plugin/ParameterLayout.h`, `PluginProcessor.cpp` | Modified | `makeVoiceTuning`, `ChordGlobals`, `chordFromRaw` shared by `processBlock` and the editor |
 | `Source/plugin/VoicePanel.{h,cpp}` | Modified | Readout, enable gating, flag, comment |
 | `Source/plugin/PluginEditor.cpp` | Modified | `watchedParameterIds` |
 | `tests/`, `tests/plugin/test_plugin_params.cpp` | Modified | New tests; pins ~802-804, ~872-874 |
@@ -45,7 +46,7 @@ Exploration option 3: one pure core function for engine and UI, so display and a
 |------|------------|------------|
 | Refactor changes audio | Low | Same multiplication order; exact `==` test vs old formula; existing render tests |
 | Attachment push overwrites readout | Med | Re-assert readout in the async refresh |
-| Text box (~80 px) truncates `55.87 (A3)` | Med | Visual check; widen if needed |
+| Text box (~80 px) truncates `55.87 (A3)` | Med | Decision: keep the default 80x20 box (the same format already fits: "61.00 (C#4)"); the user verifies it visually |
 | Disabled knob hard to read | Med | Visual check; tooltip carries exact Hz |
 | Note > 96 clamped on knob | Low | Exact-Hz tooltip |
 | clang `-Werror` | Med | Explicit casts; Linux CI gates |
@@ -57,7 +58,7 @@ Revert the commit(s). No state, schema or parameter change, so presets are unaff
 
 ## Dependencies
 
-- `resolveChordRootHz` and chord-root params from `per-chord-root` (this branch).
+- `resolveChordRootHz` and the chord-root params from `per-chord-root`, already committed (this change lives on `feat/pitch-knob-readout`).
 
 ## Success Criteria
 
@@ -69,7 +70,7 @@ Revert the commit(s). No state, schema or parameter change, so presets are unaff
 
 ## Size forecast
 
-About 400 changed lines (core ~120, plugin ~180, tests/docs ~100); under 800, single PR.
+About 520 changed lines for the whole change (core ~60, plugin ~140, tests ~300, docs ~20); under 800, single PR. Batch 1 alone (core and helpers) came to about 800 changed lines because its tests are a 468-line new file, so the change is committed in two batches (core and helpers, then editor and docs), each with its own review budget.
 
 ## Proposal question round
 
