@@ -112,7 +112,7 @@ void DroneVoice::jumpToFrequency(double hz) noexcept
 
 void DroneVoice::completeGlide() noexcept
 {
-    if (gliding_ || driftCents_ != 0.0) jumpToFrequency(targetHz_); // also drops any drift offset
+    if (offTarget()) jumpToFrequency(targetHz_); // also drops any drift offset
 }
 
 void DroneVoice::setFrequencyHz(double hz) noexcept
@@ -130,9 +130,14 @@ void DroneVoice::setFrequencyHz(double hz) noexcept
     gliding_ = true;
 }
 
+double DroneVoice::currentHz() const noexcept
+{
+    return offTarget() ? centsToHz(glideCents_ + driftCents_) : targetHz_;
+}
+
 double DroneVoice::frequencyHz() const noexcept
 {
-    return (gliding_ || driftCents_ != 0.0) ? centsToHz(glideCents_ + driftCents_) : targetHz_;
+    return currentHz();
 }
 
 void DroneVoice::process(float* out, int numSamples) noexcept
@@ -164,8 +169,7 @@ void DroneVoice::process(float* out, int numSamples) noexcept
             driftCents_ = drift;
             retune = true;
         }
-        if (retune)
-            osc_.setFrequency((gliding_ || driftCents_ != 0.0) ? centsToHz(glideCents_ + driftCents_) : targetHz_);
+        if (retune) osc_.setFrequency(currentHz());
         const float env = gate_.next();
         // The gate just went idle: stop here so the oscillator and gain stop advancing at the same
         // sample for any block size, and settle the glide so a relatch starts at the target.

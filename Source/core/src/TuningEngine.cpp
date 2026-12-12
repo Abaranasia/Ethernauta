@@ -126,7 +126,7 @@ double TuningEngine::targetHz(int voice, const VoiceTuning& tuning, double freeH
             const long long key = selectSnapKey(candidates, state, cents, tuning.snapHysteresisCents);
             mem.mode = TuningMode::Just;
             mem.key = key;
-            const double s = tuning.snapStrength > 0.0 ? (tuning.snapStrength < 1.0 ? tuning.snapStrength : 1.0) : 0.0;
+            const double s = clampSnapStrength(tuning.snapStrength);
             if (s <= 0.0) return sanitizeHz(f * std::exp2(static_cast<double>(octave)));
             if (s >= 1.0)
                 return rootHz_ * candidates.keyRatio(key) * std::exp2(static_cast<double>(octave));

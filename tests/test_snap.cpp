@@ -578,6 +578,63 @@ TEST_CASE("nearestKey and selectSnapKey survive huge finite cents", "[snap][guar
     }
 }
 
+TEST_CASE("nearestKey and selectSnapKey sanitise NaN and infinities", "[snap][guard][nonfinite]")
+{
+    const auto c = justScale();
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+
+    // +/-inf behave exactly like the documented clamp bound.
+    for (const double sign : {1.0, -1.0}) {
+        const long long bound = c.nearestKey(sign * et::kMaxSnapCents);
+        CHECK(c.nearestKey(sign * inf) == bound);
+        et::SnapState s, ref;
+        CHECK(et::selectSnapKey(c, s, sign * inf, 3.0) == et::selectSnapKey(c, ref, sign * et::kMaxSnapCents, 3.0));
+    }
+    // NaN is treated as 0 cents (the root) and yields a valid, finite key.
+    const long long zero = c.nearestKey(0.0);
+    CHECK(c.nearestKey(nan) == zero);
+    CHECK(std::isfinite(c.keyCents(c.nearestKey(nan))));
+    et::SnapState s, ref;
+    CHECK(et::selectSnapKey(c, s, nan, 3.0) == et::selectSnapKey(c, ref, 0.0, 3.0));
+    CHECK(s.valid);
+    CHECK(s.key == zero);
+}
+
+TEST_CASE("selectSnapKey with NaN after a held key keeps or moves by the root-key hysteresis rule",
+          "[snap][guard][nonfinite][hysteresis]")
+{
+    // NaN is sanitised to 0 cents, so the nearest key is the root key 0 (move distance 0). A held key is
+    // kept iff its distance from 0 cents is <= the hysteresis.
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const auto c = customSet({0.0, 100.0, 700.0}); // keys: -1 = -500, 0 = 0, 1 = 100, 2 = 700
+    REQUIRE(c.nearestKey(nan) == 0);
+
+    struct Case {
+        long long held;
+        double hysteresis;
+        long long expected;
+    };
+    const Case cases[] = {
+        {1, 150.0, 1},  // 100 cents from the root, within 150: kept
+        {1, 100.0, 1},  // exactly on the margin (keep <= move + h): kept
+        {1, 99.0, 0},   // just outside the margin: moves to the root key
+        {1, 0.0, 0},    // no hysteresis: always the nearest key
+        {2, 150.0, 0},  // 700 cents away: moves despite the margin
+        {-1, 150.0, 0}, // 500 cents away below the root: moves
+        {-1, 600.0, -1}, // within a wide margin: kept
+        {0, 150.0, 0},  // already on the root key
+    };
+    for (const auto& k : cases) {
+        et::SnapState s;
+        s.valid = true;
+        s.key = k.held;
+        CHECK(et::selectSnapKey(c, s, nan, k.hysteresis) == k.expected);
+        CHECK(s.valid);
+        CHECK(s.key == k.expected);
+    }
+}
+
 TEST_CASE("setRoot with huge finite values clamps like the documented range", "[snap][guard]")
 {
     et::TuningEngine hi, hiRef, lo, loRef;

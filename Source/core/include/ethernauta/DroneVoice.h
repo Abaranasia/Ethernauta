@@ -76,6 +76,9 @@ private:
 
     void jumpToFrequency(double hz) noexcept;
     void completeGlide() noexcept; // snap an in-flight glide to its target
+    bool offTarget() const noexcept { return gliding_ || driftCents_ != 0.0; }
+    // The exact target while settled, the glide-plus-drift position in cents otherwise.
+    double currentHz() const noexcept;
 
     VoiceParams params_{};
     double targetHz_ = 110.0;
