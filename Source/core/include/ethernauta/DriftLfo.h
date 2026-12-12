@@ -23,9 +23,13 @@ public:
     // Drift value in [-1, 1] after `sample` samples (sample 0 is the first sample after prepare()).
     double at(std::uint64_t sample) const noexcept;
 
+    // Test-only accessors: they expose the per-voice parameters chosen by setVoiceIndex() so tests can
+    // check that voices differ and stay in range. The audio path must not rely on them; it only calls at().
+    // Frequency in Hz of the first / second sine.
     double rateAHz() const noexcept { return rateAHz_; }
     double rateBHz() const noexcept { return rateBHz_; }
-    double phaseA() const noexcept { return phaseA_; } // radians at sample 0
+    // Start phase in radians (value at sample 0) of the first / second sine.
+    double phaseA() const noexcept { return phaseA_; }
     double phaseB() const noexcept { return phaseB_; }
 
 private:
